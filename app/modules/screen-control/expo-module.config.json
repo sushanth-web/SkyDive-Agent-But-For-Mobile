@@ -1,0 +1,21 @@
+{
+  "name": "ScreenControl",
+  "platforms": ["apple", "android", "web"],
+  "packageName": "expo.modules.screencontrol",
+  "moduleType": "local",
+  "sourceDir": ".",
+  "android": {
+    "package": "expo.modules.screencontrol",
+    "compileSdkVersion": 34,
+    "minSdkVersion": 23,
+    "targetSdkVersion": 34
+  },
+  "apple": {
+    "platforms": ["ios", "tvos"],
+    "deploymentTarget": "13.0",
+    "swiftVersion": "5.4"
+  },
+  "web": {
+    "output": "static"
+  }
+}

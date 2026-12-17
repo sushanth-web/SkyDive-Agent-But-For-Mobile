@@ -1,0 +1,11 @@
+{
+  "extends": "expo-module-scripts/tsconfig",
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["./*"]
+    }
+  },
+  "include": ["**/*.ts", "**/*.tsx", "expo-module.config.json"],
+  "exclude": ["node_modules", "android", "ios", "dist"]
+}
