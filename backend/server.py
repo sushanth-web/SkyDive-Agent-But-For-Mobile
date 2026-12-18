@@ -27,7 +27,7 @@ load_dotenv()  # reads GROQ_API_KEY etc. from the .env file
 # Settings (change them with environment variables or the .env file)
 # ---------------------------------------------------------------
 APP_TOKEN = os.environ.get("APP_TOKEN", "change-me")  # must match the app
-MODEL = os.environ.get("MODEL", "llama-3.3-70b-versatile")
+MODEL = os.environ.get("MODEL", "openai/gpt-oss-20b")
 TIMEZONE = os.environ.get("TZ_NAME", "Asia/Kolkata")
 MAX_STEPS = 6       # max model calls for one user message
 MAX_HISTORY = 16    # how many past messages to remember (less = faster)

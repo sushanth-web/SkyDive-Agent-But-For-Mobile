@@ -1,7 +1,7 @@
 {
   "expo": {
-    "name": "app",
-    "slug": "app",
+    "name": "Voice Assistant",
+    "slug": "voice-assistant",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -10,20 +10,49 @@
       "supportsTablet": true
     },
     "android": {
-      "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
-      },
-      "predictiveBackGestureEnabled": false
+      "permissions": [
+        "com.android.alarm.permission.SET_ALARM",
+        "android.permission.QUERY_ALL_PACKAGES"
+      ],
+      "package": "com.sushanthweb.voiceassistant"
     },
     "web": {
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
-      "expo-speech-recognition",
-      "expo-status-bar"
-    ]
+      "expo-status-bar",
+      "expo-notifications",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Used for the flashlight"
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Used to get your location"
+        }
+      ],
+      [
+        "expo-calendar",
+        {
+          "calendarPermission": "Used to read and create events"
+        }
+      ],
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Used for voice commands",
+          "speechRecognitionPermission": "Used to turn your speech into text",
+          "androidSpeechServicePackages": ["com.google.android.googlequicksearchbox"]
+        }
+      ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "6efe82dc-dbb9-4bff-a66c-75a74eac05cb"
+      }
+    }
   }
 }

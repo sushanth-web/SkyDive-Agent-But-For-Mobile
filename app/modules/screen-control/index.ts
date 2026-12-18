@@ -1,184 +1,67 @@
-// ScreenControl Module for SkyDive Mobile
-// Provides screen brightness control, keep-awake, and screen orientation functionality
+// The JavaScript side of the module: small wrappers around the native code.
+import { requireNativeModule } from "expo-modules-core";
 
-import { Platform } from 'react-native';
+const ScreenControl = requireNativeModule("ScreenControl");
 
-// Types
-export interface ScreenBrightnessOptions {
-  /** Brightness level from 0 to 1 */
-  brightness: number;
+export type BubbleState = "idle" | "listening" | "thinking" | "working" | "done" | "error";
+
+// ----- Screen control -----
+
+// Is the accessibility service switched on in Android settings?
+export function isEnabled(): boolean {
+  return ScreenControl.isEnabled();
 }
 
-export interface KeepAwakeOptions {
-  /** Whether to keep the screen awake */
-  enabled: boolean;
+// Opens Android's Accessibility settings page.
+export function openAccessibilitySettings(): boolean {
+  return ScreenControl.openAccessibilitySettings();
 }
 
-export interface ScreenOrientationOptions {
-  /** Screen orientation: 'portrait', 'landscape', 'any' */
-  orientation: 'portrait' | 'landscape' | 'any';
+// Lists the fields, buttons and text on the screen of the app that's open.
+export function readScreen(): Promise<string> {
+  return ScreenControl.readScreen();
 }
 
-export interface ScreenControlModule {
-  /** Set screen brightness (0-1) */
-  setBrightness: (options: ScreenBrightnessOptions) => Promise<void>;
-
-  /** Get current screen brightness */
-  getBrightness: () => Promise<number>;
-
-  /** Keep screen awake */
-  setKeepAwake: (options: KeepAwakeOptions) => Promise<void>;
-
-  /** Get keep awake status */
-  getKeepAwake: () => Promise<boolean>;
-
-  /** Set screen orientation */
-  setOrientation: (options: ScreenOrientationOptions) => Promise<void>;
-
-  /** Get current screen orientation */
-  getOrientation: () => Promise<'portrait' | 'landscape' | 'any'>;
-
-  /** Lock screen orientation */
-  lockOrientation: (orientation: 'portrait' | 'landscape') => Promise<void>;
-
-  /** Unlock screen orientation */
-  unlockOrientation: () => Promise<void>;
+// Types text into the field with this label.
+export function fillField(label: string, text: string): Promise<string> {
+  return ScreenControl.fillField(label, text);
 }
 
-// Web implementation
-const webImplementation: ScreenControlModule = {
-  setBrightness: async ({ brightness }) => {
-    if (typeof window !== 'undefined' && 'screen' in window && 'brightness' in window.screen) {
-      // @ts-ignore - experimental API
-      window.screen.brightness = brightness;
-    } else {
-      console.warn('Screen brightness control not supported on web');
-    }
-  },
-
-  getBrightness: async (): Promise<number> => {
-    if (typeof window !== 'undefined' && 'screen' in window && 'brightness' in window.screen) {
-      // @ts-ignore - experimental API
-      const brightness = window.screen.brightness;
-      return typeof brightness === 'number' ? brightness : 1;
-    }
-    return 1;
-  },
-
-  setKeepAwake: async ({ enabled }) => {
-    if (typeof window !== 'undefined' && 'wakeLock' in navigator) {
-      try {
-        if (enabled) {
-          // @ts-ignore - wake lock API
-          const wakeLock = await navigator.wakeLock.request('screen');
-          (window as any).__screenWakeLock = wakeLock;
-        } else {
-          const wakeLock = (window as any).__screenWakeLock;
-          if (wakeLock) {
-            await wakeLock.release();
-            (window as any).__screenWakeLock = null;
-          }
-        }
-      } catch (error) {
-        console.warn('Wake Lock API not supported:', error);
-      }
-    } else {
-      console.warn('Wake Lock API not supported on this browser');
-    }
-  },
-
-  getKeepAwake: async () => {
-    if (typeof window !== 'undefined') {
-      return !!(window as any).__screenWakeLock;
-    }
-    return false;
-  },
-
-  setOrientation: async ({ orientation }) => {
-    if (typeof window !== 'undefined' && 'screen' in window && 'orientation' in window.screen) {
-      try {
-        // @ts-ignore - screen orientation API
-        await window.screen.orientation.lock(orientation === 'portrait' ? 'portrait-primary' : 'landscape-primary');
-      } catch (error) {
-        console.warn('Screen orientation lock not supported:', error);
-      }
-    }
-  },
-
-  getOrientation: async () => {
-    if (typeof window !== 'undefined' && 'screen' in window && 'orientation' in window.screen) {
-      const orientation = (window.screen as any).orientation?.type || '';
-      if (orientation.startsWith('portrait')) return 'portrait';
-      if (orientation.startsWith('landscape')) return 'landscape';
-    }
-    return 'any';
-  },
-
-  lockOrientation: async (orientation) => {
-    await webImplementation.setOrientation({ orientation });
-  },
-
-  unlockOrientation: async () => {
-    if (typeof window !== 'undefined' && 'screen' in window && 'orientation' in window.screen) {
-      try {
-        // @ts-ignore
-        await window.screen.orientation.unlock();
-      } catch (error) {
-        console.warn('Screen orientation unlock not supported:', error);
-      }
-    }
-  },
-};
-
-// Native module interface - will be implemented by native code
-interface NativeScreenControlModule {
-  setBrightness(brightness: number): Promise<void>;
-  getBrightness(): Promise<number>;
-  setKeepAwake(enabled: boolean): Promise<void>;
-  getKeepAwake(): Promise<boolean>;
-  setOrientation(orientation: string): Promise<void>;
-  getOrientation(): Promise<string>;
-  lockOrientation(orientation: string): Promise<void>;
-  unlockOrientation(): Promise<void>;
+// Taps the button with this label.
+export function tapElement(label: string): Promise<string> {
+  return ScreenControl.tapElement(label);
 }
 
-// Try to load native module
-let nativeModule: NativeScreenControlModule | null = null;
+// ----- Floating mic -----
 
-if (Platform.OS !== 'web') {
-  try {
-    // This will be replaced by the actual native module after build
-    const { NativeModules } = require('react-native');
-    nativeModule = NativeModules.ScreenControl as NativeScreenControlModule;
-  } catch (error) {
-    console.warn('Native ScreenControl module not available:', error);
-  }
+// Turns the floating mic on. Returns "ok" or an error message.
+export function startFloatingMic(): string {
+  return ScreenControl.startFloatingMic();
 }
 
-// Export the appropriate implementation
-const ScreenControl: ScreenControlModule = nativeModule
-  ? {
-      setBrightness: async ({ brightness }) => nativeModule!.setBrightness(brightness),
-      getBrightness: () => nativeModule!.getBrightness(),
-      setKeepAwake: async ({ enabled }) => nativeModule!.setKeepAwake(enabled),
-      getKeepAwake: () => nativeModule!.getKeepAwake(),
-      setOrientation: async ({ orientation }) => nativeModule!.setOrientation(orientation),
-      getOrientation: async () => nativeModule!.getOrientation() as Promise<'portrait' | 'landscape' | 'any'>,
-      lockOrientation: async (orientation) => nativeModule!.lockOrientation(orientation),
-      unlockOrientation: () => nativeModule!.unlockOrientation(),
-    }
-  : webImplementation;
+export function stopFloatingMic(): boolean {
+  return ScreenControl.stopFloatingMic();
+}
 
-export default ScreenControl;
+export function isBubbleOn(): boolean {
+  return ScreenControl.isBubbleOn();
+}
 
-// Named exports for convenience
-export const {
-  setBrightness,
-  getBrightness,
-  setKeepAwake,
-  getKeepAwake,
-  setOrientation,
-  getOrientation,
-  lockOrientation,
-  unlockOrientation,
-} = ScreenControl;
+// Changes the bubble's color and its little text label.
+export function setBubbleStatus(state: BubbleState, text: string): boolean {
+  return ScreenControl.setBubbleStatus(state, text);
+}
+
+// Shows a Yes/No card over the other app. Resolves true if you tap Yes.
+export function askApproval(question: string): Promise<boolean> {
+  return ScreenControl.askApproval(question);
+}
+
+// Calls your function with the words you said into the floating mic.
+// Returns a function that stops listening for them.
+export function onVoiceCommand(callback: (text: string) => void): () => void {
+  const subscription = ScreenControl.addListener("onVoiceCommand", (event: { text: string }) => {
+    callback(event.text);
+  });
+  return () => subscription.remove();
+}
