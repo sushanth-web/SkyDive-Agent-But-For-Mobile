@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -76,6 +77,8 @@ class ScreenControlService : AccessibilityService() {
   private var bubbleParams: WindowManager.LayoutParams? = null
   private var recognizer: SpeechRecognizer? = null
   private var isListening = false
+  private var wakeWordMode = false
+  private var lastMicTapAt = 0L
 
   // A few seconds after a result, the bubble goes back to normal.
   private val resetBubble = Runnable {
@@ -501,13 +504,18 @@ class ScreenControlService : AccessibilityService() {
       }
 
       wm.addView(container, params)
+      startWakeWordListening()
     }
   }
 
   fun hideBubble() {
     mainHandler.post {
+      wakeWordMode = false
       stopRecognizer()
       mainHandler.removeCallbacks(resetBubble)
+      try {
+        stopService(Intent(this, MicForegroundService::class.java))
+      } catch (_: Exception) {}
       val wm = windowManager
       val container = bubbleContainer
       if (wm != null && container != null) {
@@ -571,14 +579,21 @@ class ScreenControlService : AccessibilityService() {
   private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
   private fun onBubbleTapped() {
-    if (isListening) recognizer?.stopListening() else startListening()
+    val now = SystemClock.elapsedRealtime()
+    if (now - lastMicTapAt <= 600) {
+      lastMicTapAt = 0
+      hideBubble()
+      return
+    }
+    lastMicTapAt = now
+    if (isListening) recognizer?.stopListening() else startListening(false)
   }
 
   // =====================================================
   // Part 3: listening to your voice
   // =====================================================
 
-  private fun startListening() {
+  private fun startListening(wakeMode: Boolean) {
     if (!SpeechRecognizer.isRecognitionAvailable(this)) {
       setStatus("error", "Speech recognition is not available on this phone")
       return
@@ -590,28 +605,60 @@ class ScreenControlService : AccessibilityService() {
     speech.setRecognitionListener(object : RecognitionListener {
       override fun onReadyForSpeech(params: Bundle?) {
         isListening = true
-        setStatus("listening", "Listening...")
+        setStatus("listening", if (wakeMode) "Say \"Assistant\"" else "Listening...")
       }
 
       override fun onPartialResults(partialResults: Bundle?) {
         val text = firstResult(partialResults)
-        if (text.isNotBlank()) setStatus("listening", text)
+        if (text.isNotBlank()) {
+          if (wakeMode) {
+            val activated = wakeWordRequest(text)
+            if (activated != null) {
+              stopRecognizer()
+              if (activated.isBlank()) startListening(false)
+              else {
+                setStatus("thinking", activated)
+                commandListener?.invoke(activated)
+                scheduleWakeWordRestart()
+              }
+            }
+          } else {
+            setStatus("listening", text)
+          }
+        }
       }
 
       override fun onResults(results: Bundle?) {
         val text = firstResult(results)
         stopRecognizer()
-        if (text.isBlank()) {
+        if (wakeMode) {
+          val activated = wakeWordRequest(text)
+          if (activated != null) {
+            if (activated.isBlank()) startListening(false)
+            else {
+              setStatus("thinking", activated)
+              commandListener?.invoke(activated)
+              scheduleWakeWordRestart()
+            }
+          } else if (wakeWordMode) {
+            mainHandler.postDelayed({ if (wakeWordMode) startListening(true) }, 700)
+          }
+        } else if (text.isBlank()) {
           setStatus("error", "Didn't catch that")
         } else {
           setStatus("thinking", text)
-          commandListener?.invoke(text) // hands the words to the app
+          commandListener?.invoke(text)
+          scheduleWakeWordRestart()
         }
       }
 
       override fun onError(error: Int) {
         stopRecognizer()
-        setStatus("error", errorText(error))
+        if (wakeMode && wakeWordMode) {
+          mainHandler.postDelayed({ if (wakeWordMode) startListening(true) }, 900)
+        } else {
+          setStatus("error", errorText(error))
+        }
       }
 
       override fun onBeginningOfSpeech() {}
@@ -635,6 +682,30 @@ class ScreenControlService : AccessibilityService() {
     isListening = false
     recognizer?.destroy()
     recognizer = null
+  }
+
+  fun startWakeWordListening() {
+    wakeWordMode = true
+    if (isListening) recognizer?.stopListening()
+    mainHandler.post { startListening(true) }
+  }
+
+  private fun scheduleWakeWordRestart() {
+    if (!wakeWordMode) return
+    mainHandler.postDelayed({
+      if (wakeWordMode) startListening(true)
+    }, 3000)
+  }
+
+  private fun wakeWordRequest(text: String): String? {
+    val normalized = text.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
+    val words = normalized.split(Regex("\\s+"))
+    val index = words.indexOfFirst {
+      it in setOf("assistant", "assitant", "asistant", "assistand")
+    }
+    if (index < 0) return null
+    val request = words.drop(index + 1).joinToString(" ").trim()
+    return request
   }
 
   private fun firstResult(bundle: Bundle?): String {

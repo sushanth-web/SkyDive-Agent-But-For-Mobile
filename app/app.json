@@ -57,6 +57,7 @@
           "contactsPermission": "Used to find contacts for calls and messages"
         }
       ],
+      "expo-mail-composer",
       [
         "expo-speech-recognition",
         {

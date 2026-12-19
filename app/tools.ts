@@ -11,6 +11,7 @@ import * as Clipboard from "expo-clipboard";
 import * as Location from "expo-location";
 import * as SMS from "expo-sms";
 import * as Contacts from "expo-contacts";
+import * as MailComposer from "expo-mail-composer";
 import { InstalledApps, RNLauncherKitHelper } from "react-native-launcher-kit";
 import { Platform } from "react-native";
 import { AndroidImportance } from "expo-notifications/build/NotificationChannelManager.types";
@@ -485,6 +486,22 @@ async function sendMessage(args: Args) {
   return `message composer opened for ${contact.name}`;
 }
 
+async function sendEmail(args: Args) {
+  if (!(await MailComposer.isAvailableAsync())) {
+    return "failed: email app is not available";
+  }
+
+  const recipient = String(args.recipient).trim();
+  const subject = String(args.subject ?? "Message");
+  const body = String(args.body ?? "");
+  await MailComposer.composeAsync({
+    recipients: [recipient],
+    subject,
+    body,
+  });
+  return `email composer opened for ${recipient}`;
+}
+
 // ---------- Tool list (names must match the server's tool names) ----------
 
 const TOOL_FUNCTIONS: Record<string, (args: Args) => Promise<string> | string> = {
@@ -513,6 +530,7 @@ const TOOL_FUNCTIONS: Record<string, (args: Args) => Promise<string> | string> =
   compose_sms: composeSms,
   make_call: makeCall,
   send_message: sendMessage,
+  send_email: sendEmail,
 };
 
 // App.tsx calls this. It never throws: errors become "failed: ..." text,

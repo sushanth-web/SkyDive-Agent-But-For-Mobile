@@ -92,6 +92,35 @@ export function parseQuickCommand(text: string): QuickCommand | null {
     }
   }
 
+  // "send this email to someone@gmail.com"
+  const sendEmailDetails = original.match(
+    /^(?:please\s+)?send\s+(?:(?:this\s+)?email|mail)\s+(?:to\s+)?([a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+\.[a-z]{2,})\s+with\s+subject\s+(.+?)\s+body\s+(.+)$/i
+  );
+  if (sendEmailDetails) {
+    return {
+      tool: "send_email",
+      args: {
+        recipient: sendEmailDetails[1],
+        subject: stripQuotes(sendEmailDetails[2]),
+        body: stripQuotes(sendEmailDetails[3]),
+      },
+    };
+  }
+
+  const sendEmailTo = original.match(
+    /^(?:please\s+)?send\s+(?:(?:this\s+)?email|mail)\s+(?:to\s+)?([a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+\.[a-z]{2,})$/i
+  );
+  if (sendEmailTo) {
+    return {
+      tool: "send_email",
+      args: {
+        recipient: sendEmailTo[1],
+        subject: "Message",
+        body: "This email was created by Voice Assistant.",
+      },
+    };
+  }
+
   // Common screen commands stay local and can cancel/replace a previous request instantly.
   const scrollDirection = t.match(
     /^scroll\s+(up|down|left|right)(?:\s+(a\s+)?(small|little|medium|large|big))?$/

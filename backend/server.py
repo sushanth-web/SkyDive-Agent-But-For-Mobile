@@ -194,6 +194,11 @@ TOOLS = [
               {"name": ("string", "contact name"),
                "message": ("string", "message text")},
               ["name", "message"]),
+    make_tool("send_email", "Open the phone email composer for a recipient",
+              {"recipient": ("string", "recipient email address"),
+               "subject": ("string", "email subject"),
+               "body": ("string", "email body")},
+              ["recipient"]),
 ]
 
 # No confirmation dialog: actions run immediately on the phone.
@@ -206,6 +211,7 @@ ACTION_TOOLS = {
     "set_alarm", "create_note", "delete_note", "create_event", "set_reminder",
     "open_app", "close_app", "open_maps", "flashlight", "copy_to_clipboard", "compose_sms",
     "make_call", "send_message",
+    "send_email",
     "fill_field", "tap_element", "hold_element", "scroll", "swipe",
     "remove_from_recents", "execute_screen_sequence",
 }
@@ -262,6 +268,7 @@ def system_prompt():
         "- \"call Teja\": make_call(name='Teja')\n"
         "- \"send hello to Teja\": send_message(name='Teja', message='hello')\n"
         "- \"send this message to Teja\": send_message(name='Teja', message='this message')\n"
+        "- \"send this email to someone@gmail.com\": send_email(recipient='someone@gmail.com', subject='Message', body='This email was created by Voice Assistant.')\n"
         ""
         "=== execute_screen_sequence ===\n"
         "Use this for any multi-step screen interaction. Steps run sequentially.\n"
@@ -282,6 +289,7 @@ def system_prompt():
         "- remove_from_recents(package_name?): remove app from recent apps list\n"
         "- make_call(name): resolve a contact name and start a call\n"
         "- send_message(name, message): resolve a contact name and open the SMS composer\n"
+        "- send_email(recipient, subject, body): open the email composer\n"
         ""
         "To type into a form field of the app that is open, call fill_field "
         "directly with the exact text and the label in the user's own words "
