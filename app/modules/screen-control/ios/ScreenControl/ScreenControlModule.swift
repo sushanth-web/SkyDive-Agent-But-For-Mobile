@@ -87,5 +87,73 @@ public class ScreenControlModule: Module {
         promise.resolve()
       }
     }
+
+    // ----- Screen control (iOS stubs - not fully implemented) -----
+    // iOS doesn't have accessibility service like Android, so these are placeholders
+
+    Function("isEnabled") { () -> Bool in
+      return false // iOS doesn't support this via accessibility service
+    }
+
+    Function("openAccessibilitySettings") { () -> Bool in
+      if let url = URL(string: UIApplication.openSettingsURLString) {
+        UIApplication.shared.open(url)
+        return true
+      }
+      return false
+    }
+
+    AsyncFunction("readScreen") { (promise: Promise) in
+      promise.resolve("failed: screen reading not available on iOS")
+    }
+
+    AsyncFunction("fillField") { (label: String, text: String, promise: Promise) in
+      promise.resolve("failed: fill field not available on iOS")
+    }
+
+    AsyncFunction("tapElement") { (label: String, promise: Promise) in
+      promise.resolve("failed: tap element not available on iOS")
+    }
+
+    AsyncFunction("holdElement") { (label: String, durationMs: Int, promise: Promise) in
+      promise.resolve("failed: hold element not available on iOS")
+    }
+
+    AsyncFunction("scroll") { (direction: String, amount: String, promise: Promise) in
+      promise.resolve("failed: scroll not available on iOS")
+    }
+
+    AsyncFunction("swipe") { (gesture: String, promise: Promise) in
+      promise.resolve("failed: swipe not available on iOS")
+    }
+
+    AsyncFunction("removeFromRecents") { (packageName: String?, promise: Promise) in
+      promise.resolve("failed: remove from recents not available on iOS")
+    }
+
+    AsyncFunction("closeApp") { (promise: Promise) in
+      promise.resolve("failed: close app not available on iOS")
+    }
+
+    // ----- Floating mic (iOS stubs) -----
+    Function("startFloatingMic") { () -> String in
+      return "failed: floating mic not available on iOS"
+    }
+
+    Function("stopFloatingMic") { () -> Bool in
+      return false
+    }
+
+    Function("isBubbleOn") { () -> Bool in
+      return false
+    }
+
+    Function("setBubbleStatus") { (state: String, text: String) -> Bool in
+      return false
+    }
+
+    AsyncFunction("askApproval") { (question: String, promise: Promise) in
+      promise.resolve(false)
+    }
   }
 }

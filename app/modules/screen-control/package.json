@@ -1,0 +1,35 @@
+{
+  "name": "expo-screen-control",
+  "version": "0.1.0",
+  "description": "Screen control module for voice assistant",
+  "main": "index.ts",
+  "types": "index.ts",
+  "scripts": {
+    "build": "expo-module build",
+    "prepare": "expo-module prepare"
+  },
+  "keywords": [
+    "expo",
+    "react-native",
+    "screen-control",
+    "accessibility"
+  ],
+  "license": "MIT",
+  "peerDependencies": {
+    "expo": "*",
+    "react": "*",
+    "react-native": "*"
+  },
+  "devDependencies": {
+    "expo-module-scripts": "~3.5.0",
+    "typescript": "~5.3.0"
+  },
+  "expo": {
+    "platforms": ["android"],
+    "android": {
+      "modules": [
+        "expo.modules.screencontrol.ScreenControlModule"
+      ]
+    }
+  }
+}

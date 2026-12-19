@@ -277,10 +277,13 @@ async function tapElement(args: Args) {
 
 // Execute a sequence of screen actions in order
 interface ScreenStep {
-  action: "tap" | "fill" | "read" | "wait";
+  action: "tap" | "fill" | "read" | "wait" | "hold" | "scroll";
   label?: string;
   text?: string;
   delay_seconds?: number;
+  duration_ms?: number;
+  direction?: string;
+  amount?: string;
 }
 
 async function executeScreenSequence(args: Args) {
@@ -321,6 +324,24 @@ async function executeScreenSequence(args: Args) {
         }
         break;
 
+      case "hold":
+        if (!step.label) {
+          result = "failed: hold action requires label";
+        } else {
+          const durationMs = step.duration_ms || 1000;
+          result = await ScreenControl.holdElement(step.label, durationMs);
+        }
+        break;
+
+      case "scroll":
+        if (!step.direction) {
+          result = "failed: scroll action requires direction";
+        } else {
+          const amount = step.amount || "medium";
+          result = await ScreenControl.scroll(step.direction, amount);
+        }
+        break;
+
       case "read":
         result = await ScreenControl.readScreen();
         break;
@@ -342,6 +363,44 @@ async function executeScreenSequence(args: Args) {
   }
 
   return results.join(" | ");
+}
+
+// ---------- New screen control actions ----------
+
+async function closeApp(args: Args) {
+  const problem = await getReadyForScreenControl(args);
+  if (problem) return problem;
+  return await ScreenControl.closeApp();
+}
+
+async function holdElement(args: Args) {
+  const problem = await getReadyForScreenControl(args);
+  if (problem) return problem;
+  const label = String(args.label);
+  const durationMs = Number(args.duration_ms) || 1000;
+  return await ScreenControl.holdElement(label, durationMs);
+}
+
+async function scroll(args: Args) {
+  const problem = await getReadyForScreenControl(args);
+  if (problem) return problem;
+  const direction = String(args.direction).toLowerCase();
+  const amount = String(args.amount || "medium").toLowerCase();
+  return await ScreenControl.scroll(direction, amount);
+}
+
+async function swipe(args: Args) {
+  const problem = await getReadyForScreenControl(args);
+  if (problem) return problem;
+  const gesture = String(args.gesture).toLowerCase();
+  return await ScreenControl.swipe(gesture);
+}
+
+async function removeFromRecents(args: Args) {
+  const problem = await getReadyForScreenControl(args);
+  if (problem) return problem;
+  const packageName = args.package_name ? String(args.package_name) : undefined;
+  return await ScreenControl.removeFromRecents(packageName);
 }
 
 // ---------- Phone info and actions ----------
@@ -398,10 +457,15 @@ const TOOL_FUNCTIONS: Record<string, (args: Args) => Promise<string> | string> =
   create_event: createEvent,
   list_events: listEvents,
   open_app: openApp,
+  close_app: closeApp,
   open_maps: openMaps,
   read_screen: readScreen,
   fill_field: fillField,
   tap_element: tapElement,
+  hold_element: holdElement,
+  scroll: scroll,
+  swipe: swipe,
+  remove_from_recents: removeFromRecents,
   execute_screen_sequence: executeScreenSequence,
   flashlight: flashlight,
   get_battery: getBattery,

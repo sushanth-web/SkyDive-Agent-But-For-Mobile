@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import {
   View,
   Text,
@@ -26,7 +26,7 @@ import * as ScreenControl from "./modules/screen-control";
 // replace YOUR_LAPTOP_IP with the IPv4 address from `ipconfig`,
 // and YOUR_APP_TOKEN with the APP_TOKEN from backend\.env
 // In the cloud it would look like: wss://YOUR-APP.onrender.com/ws?token=YOUR_APP_TOKEN
-const SERVER_URL = "ws://10.166.123.161:8765/ws?token=change-me";
+const SERVER_URL = "ws://192.168.0.129:8765/ws?token=change-me";
 
 // Language for the in-app mic. If it gives a language error, try "en-US".
 // (The floating mic's language is set at the top of ScreenControlService.kt.)
@@ -44,6 +44,12 @@ const WORKING_TEXT: Record<string, string> = {
   fill_field: "Filling the field...",
   tap_element: "Tapping...",
   open_app: "Opening the app...",
+  execute_screen_sequence: "Running sequence...",
+  scroll: "Scrolling...",
+  swipe: "Swiping...",
+  hold_element: "Holding...",
+  close_app: "Closing app...",
+  remove_from_recents: "Removing from recents...",
 };
 
 type ChatMessage = { id: number; who: "you" | "ai" | "tool"; text: string };
@@ -74,6 +80,11 @@ function summarize(tool: string, result: string): { state: ScreenControl.BubbleS
     return { state: "error", text: result.replace(/^failed:\s*/, "") };
   }
   if (tool === "read_screen") return { state: "done", text: "Finished reading the screen" };
+  if (tool === "close_app") return { state: "done", text: "Closed app, back home" };
+  if (tool === "remove_from_recents") return { state: "done", text: "Removed from recents" };
+  if (tool === "swipe") return { state: "done", text: "Swipe completed" };
+  if (tool === "scroll") return { state: "done", text: "Scrolled" };
+  if (tool === "hold_element") return { state: "done", text: "Long press completed" };
   return { state: "done", text: result };
 }
 
@@ -118,23 +129,38 @@ export default function App() {
   const nextId = useRef(0);
   const speakOnRef = useRef(true); // same as speakOn, but readable inside the socket handler
   const sendTextRef = useRef<(text: string) => void>(() => {});
+  const abortControllerRef = useRef<AbortController | null>(null); // for cancelling in-flight requests
 
-  const addMessage = (who: ChatMessage["who"], text: string) => {
+  const addMessage = useCallback((who: ChatMessage["who"], text: string) => {
     const id = nextId.current++;
     setMessages((old) => [...old, { id, who, text }]);
-  };
+  }, []);
+
+  // Cancel any in-flight request (tool execution or AI response)
+  const cancelCurrentRequest = useCallback(() => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    // Stop any ongoing speech
+    Speech.stop();
+    // Reset waiting state
+    setWaiting(0);
+    // Reset bubble
+    bubble("idle", "");
+  }, []);
 
   // Shows an assistant reply, reads it out loud, and shows it on the bubble.
-  const say = (text: string) => {
+  const say = useCallback((text: string) => {
     const clean = text.replace(/\*\*/g, "").replace(/`/g, ""); // remove markdown marks
     addMessage("ai", clean);
     bubble("done", clean);
     if (speakOnRef.current) Speech.speak(clean);
-  };
+  }, [addMessage]);
 
   // ---------- Connection to the server ----------
 
-  const connect = () => {
+  const connect = useCallback(() => {
     const ws = new WebSocket(SERVER_URL);
     socket.current = ws;
 
@@ -155,6 +181,12 @@ export default function App() {
       }
 
       if (message.type === "tool_request") {
+        // Check if request was cancelled
+        if (abortControllerRef.current?.signal.aborted) {
+          ws.send(JSON.stringify({ type: "tool_result", id: message.id, result: "cancelled by user" }));
+          return;
+        }
+
         bubble("working", WORKING_TEXT[message.tool] ?? "Working...");
 
         // Risky tools need your approval first.
@@ -169,6 +201,12 @@ export default function App() {
           result = "denied by user";
         }
 
+        // Check again before sending result
+        if (abortControllerRef.current?.signal.aborted) {
+          ws.send(JSON.stringify({ type: "tool_result", id: message.id, result: "cancelled by user" }));
+          return;
+        }
+
         // Send the result back so the server can continue.
         ws.send(JSON.stringify({ type: "tool_result", id: message.id, result }));
         addMessage("tool", `${message.tool}: ${result}`);
@@ -177,13 +215,13 @@ export default function App() {
         bubble(outcome.state, outcome.text);
       }
     };
-  };
+  }, [addMessage, say]);
 
   // Connect once, when the app starts.
   useEffect(() => {
     connect();
     return () => socket.current?.close();
-  }, []);
+  }, [connect]);
 
   // ---------- Flashlight (uses a tiny hidden camera view, see below) ----------
 
@@ -194,13 +232,13 @@ export default function App() {
       setTorchOn(on);
       return true;
     });
-  }, [cameraPermission]);
+  }, [cameraPermission, requestCameraPermission]);
 
   // ---------- Sending messages ----------
 
   // Runs simple commands right on the phone (instant, no server, no AI).
   // Returns true if it handled the message.
-  const runQuickCommand = async (text: string): Promise<boolean> => {
+  const runQuickCommand = useCallback(async (text: string): Promise<boolean> => {
     const quick = parseQuickCommand(text);
     if (!quick) return false;
 
@@ -222,30 +260,43 @@ export default function App() {
     addMessage("tool", `${quick.tool}: ${result}`);
     say(quick.intro ? `${quick.intro} ${result}.` : sentence(result));
     return true;
-  };
+  }, [addMessage, say]);
 
-  const sendText = async (text: string) => {
+  const sendText = useCallback(async (text: string) => {
     const clean = text.trim();
     if (!clean) return;
     addMessage("you", clean);
 
+    // Cancel any previous in-flight request
+    cancelCurrentRequest();
+
+    // Create new abort controller for this request
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     // 1) Simple commands run on the phone right away.
-    if (await runQuickCommand(clean)) return;
+    if (await runQuickCommand(clean)) {
+      abortControllerRef.current = null;
+      return;
+    }
 
     // 2) Everything else goes to the AI server.
     const ws = socket.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) {
       addMessage("tool", "not connected to the server");
       bubble("error", "Not connected to the server");
+      abortControllerRef.current = null;
       return;
     }
     bubble("thinking", "Thinking...");
     ws.send(JSON.stringify({ type: "user_message", text: clean }));
     setWaiting((n) => n + 1);
-  };
+
+    // Clean up abort controller when request completes (handled by assistant_message)
+  }, [addMessage, cancelCurrentRequest, runQuickCommand]);
   useEffect(() => {
     sendTextRef.current = sendText;
-  }, [sendText]);
+  }, [sendText, cancelCurrentRequest]);
 
   const sendTypedMessage = () => {
     sendText(input);
@@ -326,6 +377,9 @@ export default function App() {
       ExpoSpeechRecognitionModule.stop();
       return;
     }
+    // Cancel any ongoing request when starting new voice input
+    cancelCurrentRequest();
+
     const permission = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
     if (!permission.granted) {
       addMessage("tool", "microphone permission denied");

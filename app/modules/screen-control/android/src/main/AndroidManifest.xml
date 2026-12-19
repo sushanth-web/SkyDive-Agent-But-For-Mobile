@@ -4,6 +4,8 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <uses-permission android:name="android.permission.REORDER_TASKS" />
+  <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
   <!-- Lets the app find Android's speech recognition service -->
   <queries>
@@ -17,7 +19,7 @@
     <service
       android:name="expo.modules.screencontrol.ScreenControlService"
       android:exported="true"
-      android:label="Voice Assistant Screen Control"
+      android:label="@string/screen_control_service_label"
       android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
       <intent-filter>
         <action android:name="android.accessibilityservice.AccessibilityService" />

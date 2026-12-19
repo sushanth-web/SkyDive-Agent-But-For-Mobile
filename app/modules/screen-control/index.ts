@@ -32,6 +32,31 @@ export function tapElement(label: string): Promise<string> {
   return ScreenControl.tapElement(label);
 }
 
+// Long-press (tap and hold) an element.
+export function holdElement(label: string, durationMs: number): Promise<string> {
+  return ScreenControl.holdElement(label, durationMs);
+}
+
+// Scroll in a direction (up, down, left, right) with amount (small, medium, large).
+export function scroll(direction: string, amount: string): Promise<string> {
+  return ScreenControl.scroll(direction, amount);
+}
+
+// System-level swipe gestures (swipe_back, swipe_home, swipe_up, swipe_down).
+export function swipe(gesture: string): Promise<string> {
+  return ScreenControl.swipe(gesture);
+}
+
+// Remove app from recents/overview screen.
+export function removeFromRecents(packageName?: string): Promise<string> {
+  return ScreenControl.removeFromRecents(packageName);
+}
+
+// Close current app and return to home screen.
+export function closeApp(): Promise<string> {
+  return ScreenControl.closeApp();
+}
+
 // ----- Floating mic -----
 
 // Turns the floating mic on. Returns "ok" or an error message.

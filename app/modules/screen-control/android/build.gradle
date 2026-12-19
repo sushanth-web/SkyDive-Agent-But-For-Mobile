@@ -1,6 +1,7 @@
 plugins {
     id 'com.android.library'
     id 'expo-module-gradle-plugin'
+    id 'org.jetbrains.kotlin.android'
 }
 
 group = 'expo.modules.screencontrol'
@@ -8,6 +9,14 @@ version = '0.1.0'
 
 android {
     namespace 'expo.modules.screencontrol'
+    compileSdk 37
+    defaultConfig {
+        minSdk 24
+        targetSdk 36
+    }
+    kotlinOptions {
+        jvmTarget = '17'
+    }
 }
 
 dependencies {

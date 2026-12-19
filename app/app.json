@@ -7,12 +7,22 @@
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSSpeechRecognitionUsageDescription": "Used to turn your speech into text",
+        "NSMicrophoneUsageDescription": "Used for voice commands"
+      }
     },
     "android": {
       "permissions": [
         "com.android.alarm.permission.SET_ALARM",
-        "android.permission.QUERY_ALL_PACKAGES"
+        "android.permission.QUERY_ALL_PACKAGES",
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.ACCESS_COARSE_LOCATION",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.READ_CALENDAR",
+        "android.permission.WRITE_CALENDAR"
       ],
       "package": "com.sushanthweb.voiceassistant"
     },
@@ -45,13 +55,15 @@
         {
           "microphonePermission": "Used for voice commands",
           "speechRecognitionPermission": "Used to turn your speech into text",
-          "androidSpeechServicePackages": ["com.google.android.googlequicksearchbox"]
+          "androidSpeechServicePackages": [
+            "com.google.android.googlequicksearchbox"
+          ]
         }
       ]
     ],
     "extra": {
       "eas": {
-        "projectId": "6efe82dc-dbb9-4bff-a66c-75a74eac05cb"
+        "projectId": "5f800227-321c-41b5-86c8-92f5c46721d9"
       }
     }
   }

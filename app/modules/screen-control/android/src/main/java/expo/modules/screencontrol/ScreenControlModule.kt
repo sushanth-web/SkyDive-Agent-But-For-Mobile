@@ -56,6 +56,26 @@ class ScreenControlModule : Module() {
       ScreenControlService.instance?.tapElement(label) ?: NOT_ENABLED
     }
 
+    AsyncFunction("holdElement") { label: String, durationMs: Int ->
+      ScreenControlService.instance?.holdElement(label, durationMs) ?: NOT_ENABLED
+    }
+
+    AsyncFunction("scroll") { direction: String, amount: String ->
+      ScreenControlService.instance?.scroll(direction, amount) ?: NOT_ENABLED
+    }
+
+    AsyncFunction("swipe") { gesture: String ->
+      ScreenControlService.instance?.swipe(gesture) ?: NOT_ENABLED
+    }
+
+    AsyncFunction("removeFromRecents") { packageName: String? ->
+      ScreenControlService.instance?.removeFromRecents(packageName) ?: NOT_ENABLED
+    }
+
+    AsyncFunction("closeApp") {
+      ScreenControlService.instance?.closeApp() ?: NOT_ENABLED
+    }
+
     // ----- Floating mic -----
 
     // Starts the notification and shows the bubble. Returns "ok" or an error.

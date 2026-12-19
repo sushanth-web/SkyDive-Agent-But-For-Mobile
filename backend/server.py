@@ -93,6 +93,10 @@ TOOLS = [
               "This is ALWAYS the first step when the user wants to do something "
               "inside a specific app.",
               {"name": ("string", "app name or https link")}, ["name"]),
+    make_tool("close_app",
+              "Close the currently open app and return to the home screen. "
+              "Use this when the user wants to go back home or exit an app.",
+              {}),
     make_tool("open_maps", "Search a place or start navigation in Maps",
               {"query": ("string", "place or address"),
                "navigate": ("boolean", "true to start navigation")},
@@ -123,6 +127,35 @@ TOOLS = [
               {"label": ("string", "the button's label, e.g. Next"),
                "delay_seconds": DELAY},
               ["label"]),
+    make_tool("hold_element",
+              "Long-press (tap and hold) a button or element in the app that is currently open. "
+              "Use this for actions that require a long press (e.g., delete message, drag, context menu). "
+              "The phone will NOT long-press sensitive elements.",
+              {"label": ("string", "the element's label, e.g. message"),
+               "duration_ms": ("integer", "how long to hold in milliseconds, default 1000"),
+               "delay_seconds": DELAY},
+              ["label"]),
+    make_tool("scroll",
+              "Scroll the currently open app's scrollable content. "
+              "Use this to scroll lists, feeds, chat history, etc. "
+              "Direction: up, down, left, right. Amount: small, medium, large (default medium).",
+              {"direction": ("string", "up, down, left, or right"),
+               "amount": ("string", "small, medium, or large (default medium)"),
+               "delay_seconds": DELAY},
+              ["direction"]),
+    make_tool("swipe",
+              "Swipe/gesture on the screen. "
+              "Use for navigation gestures: swipe_back (go back), swipe_home (go home), "
+              "swipe_left, swipe_right, swipe_up, swipe_down. "
+              "These are system-level gestures that work regardless of the app.",
+              {"gesture": ("string", "swipe_back, swipe_home, swipe_left, swipe_right, swipe_up, swipe_down"),
+               "delay_seconds": DELAY},
+              ["gesture"]),
+    make_tool("remove_from_recents",
+              "Remove the currently open app (or a specific app) from the recent apps list. "
+              "This effectively kills the app and removes it from the recents/overview screen. "
+              "Use when the user wants to fully close an app.",
+              {"package_name": ("string", "optional: specific app package name. If omitted, uses current app")}),
     make_tool("execute_screen_sequence",
               "Execute a SEQUENCE of screen control actions in order, all within "
               "the currently open app. Use this for multi-step tasks like "
@@ -134,6 +167,7 @@ TOOLS = [
               "Each step runs after the previous completes. Use delay_seconds "
               "on individual steps if the app needs time to load. "
               "Actions: \"tap\" (label, delay_seconds), \"fill\" (label, text, delay_seconds), "
+              "\"hold\" (label, duration_ms, delay_seconds), \"scroll\" (direction, amount, delay_seconds), "
               "\"read\" (delay_seconds), \"wait\" (delay_seconds). "
               "Returns combined results or first failure.",
               {"steps": ("array", "array of action objects"), "stop_on_failure": ("boolean", "stop at first failure, default true")},
@@ -158,8 +192,9 @@ RISKY_TOOLS = {"set_alarm", "delete_note", "create_event", "compose_sms"}
 # read_screen, get_battery and get_location still go back to the model.)
 ACTION_TOOLS = {
     "set_alarm", "create_note", "delete_note", "create_event", "set_reminder",
-    "open_app", "open_maps", "flashlight", "copy_to_clipboard", "compose_sms",
-    "fill_field", "tap_element", "execute_screen_sequence",
+    "open_app", "close_app", "open_maps", "flashlight", "copy_to_clipboard", "compose_sms",
+    "fill_field", "tap_element", "hold_element", "scroll", "swipe",
+    "remove_from_recents", "execute_screen_sequence",
 }
 
 
@@ -198,19 +233,37 @@ def system_prompt():
         "- After open_app, wait for the app to load (use delay_seconds or execute_screen_sequence with wait)\n"
         "- For screen actions in an app: prefer execute_screen_sequence for multi-step flows\n"
         "- Use read_screen ONLY when you genuinely don't know what's on screen\n"
-        "- fill_field and tap_element read the screen internally — no read_screen needed before them\n"
-        "- Sensitive buttons (send, pay, delete, submit, post, confirm) cannot be tapped — tell user to tap\n"
+        "- fill_field, tap_element, hold_element, scroll read the screen internally — no read_screen needed before them\n"
+        "- Sensitive buttons (send, pay, delete, submit, post, confirm) cannot be tapped/held — tell user to tap\n"
         ""
         "=== COMMON PATTERNS ===\n"
         "- \"message X to Y on App\": open_app(App) → execute_screen_sequence([tap Y, tap Messages/Chat, fill message, tap Send])\n"
         "- \"open App and do X\": open_app(App) → execute_screen_sequence([...])\n"
         "- \"search for X on App\": open_app(App) → fill_field(search, X) → tap_element(Search/Enter)\n"
         "- \"post X on App\": open_app(App) → execute_screen_sequence([tap Create/+, fill caption, tap Post])\n"
+        "- \"go home\": close_app() or swipe(swipe_home)\n"
+        "- \"go back\": swipe(swipe_back)\n"
+        "- \"scroll down/up\": scroll(down/up)\n"
+        "- \"long press X\": hold_element(X)\n"
+        "- \"close app and remove from recents\": close_app() → remove_from_recents()\n"
         ""
         "=== execute_screen_sequence ===\n"
         "Use this for any multi-step screen interaction. Steps run sequentially.\n"
-        "Action types: tap(label), fill(label, text), read(), wait(seconds)\n"
+        "Action types:\n"
+        "  - tap(label, delay_seconds)\n"
+        "  - fill(label, text, delay_seconds)\n"
+        "  - hold(label, duration_ms, delay_seconds)  // long press\n"
+        "  - scroll(direction, amount, delay_seconds)  // direction: up/down/left/right, amount: small/medium/large\n"
+        "  - read(delay_seconds)\n"
+        "  - wait(delay_seconds)\n"
         "Example: {\"steps\": [{\"action\":\"tap\",\"label\":\"Messages\"}, {\"action\":\"tap\",\"label\":\"Sushanth\"}, {\"action\":\"fill\",\"label\":\"message\",\"text\":\"Happy birthday\"}, {\"action\":\"tap\",\"label\":\"Send\"}], \"stop_on_failure\": true}\n"
+        ""
+        "=== NEW TOOLS ===\n"
+        "- close_app(): closes current app, returns to home screen\n"
+        "- hold_element(label, duration_ms=1000): long-press an element\n"
+        "- scroll(direction, amount=medium): scroll a list/feed (up, down, left, right)\n"
+        "- swipe(gesture): system gestures - swipe_back, swipe_home, swipe_left, swipe_right, swipe_up, swipe_down\n"
+        "- remove_from_recents(package_name?): remove app from recent apps list\n"
         ""
         "To type into a form field of the app that is open, call fill_field "
         "directly with the exact text and the label in the user's own words "

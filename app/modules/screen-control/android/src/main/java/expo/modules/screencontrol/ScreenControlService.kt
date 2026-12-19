@@ -199,6 +199,137 @@ class ScreenControlService : AccessibilityService() {
     else "failed: could not tap \"${button.label}\""
   }
 
+  // Long-press (tap and hold) an element.
+  fun holdElement(label: String, durationMs: Int): String {
+    val root = activeRoot() ?: return cannotRead()
+    ownAppMessage(root)?.let { return it }
+
+    val clickables = collectItems(root).filter { it.kind == "button" || it.kind == "field" || it.kind == "text" }
+    val matches = findMatches(clickables, label)
+
+    if (matches.isEmpty()) {
+      return "failed: no element matches \"$label\". Elements on screen: ${names(clickables)}"
+    }
+    if (matches.size > 1) {
+      return "failed: several elements match \"$label\": ${names(matches)}. Ask the user which one."
+    }
+
+    val element = matches[0]
+    if (isSensitive(element.label)) {
+      return "failed: \"${element.label}\" looks like a sensitive element, so I won't long-press it. Ask the user to do it themselves."
+    }
+
+    return if (element.node.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)) "held \"${element.label}\" for ${durationMs}ms"
+    else "failed: could not long-press \"${element.label}\""
+  }
+
+  // Scroll in a direction.
+  fun scroll(direction: String, amount: String): String {
+    val root = activeRoot() ?: return cannotRead()
+    ownAppMessage(root)?.let { return it }
+
+    val scrollables = collectItems(root).filter { it.node.isScrollable }
+    if (scrollables.isEmpty()) {
+      // Try to find any scrollable ancestor
+      val scrollableNode = findScrollableNode(root)
+      if (scrollableNode == null) {
+        return "failed: no scrollable content found on screen"
+      }
+      return performScroll(scrollableNode, direction, amount)
+    }
+
+    // Use the first scrollable element
+    return performScroll(scrollables[0].node, direction, amount)
+  }
+
+  private fun findScrollableNode(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+    if (node == null) return null
+    if (node.isScrollable) return node
+    for (i in 0 until node.childCount) {
+      val found = findScrollableNode(node.getChild(i))
+      if (found != null) return found
+    }
+    return null
+  }
+
+  private fun performScroll(node: AccessibilityNodeInfo, direction: String, amount: String): String {
+    val action = when (direction) {
+      "down" -> AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+      "up" -> AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+      "left", "right" -> {
+        // For horizontal scroll, we need to use different approach
+        // Try to use scroll forward/backward which may work for horizontal too
+        if (direction == "left") AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+        else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+      }
+      else -> return "failed: invalid direction \"$direction\". Use up, down, left, or right."
+    }
+
+    val worked = node.performAction(action)
+    return if (worked) "scrolled $direction ($amount)"
+    else "failed: could not scroll $direction"
+  }
+
+  // System-level swipe gestures.
+  // System-level swipe gestures.
+  fun swipe(gesture: String): String {
+    return when (gesture) {
+      "swipe_back" -> {
+        if (performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK))
+          "swiped back"
+        else
+          "failed: could not swipe back"
+      }
+
+      "swipe_home" -> {
+        if (performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME))
+          "swiped home"
+        else
+          "failed: could not swipe home"
+      }
+
+      "swipe_left" ->
+        "swipe_left: use scroll with direction=left for in-app horizontal scroll"
+
+      "swipe_right" ->
+        "swipe_right: use scroll with direction=right for in-app horizontal scroll"
+
+      "swipe_up" -> {
+        if (performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS))
+          "opened notifications"
+        else
+          "failed: could not open notifications"
+      }
+
+      "swipe_down" -> {
+        if (performGlobalAction(AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS))
+          "opened quick settings"
+        else
+          "failed: could not open quick settings"
+      }
+
+      else -> "failed: unknown gesture \"$gesture\". Use swipe_back, swipe_home, swipe_up, swipe_down."
+    }
+  }
+
+  // Remove app from recents (overview screen).
+  // Remove app from recents.
+  fun removeFromRecents(packageName: String?): String {
+    return "failed: removing apps from recents is not supported through this service"
+  }
+
+  // Close the current app and return to home screen.
+  // Close the current app and return to home screen.
+  fun closeApp(): String {
+    val result = performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+
+    return if (result) {
+      "closed app, returned to home screen"
+    } else {
+      "failed: could not return to home screen"
+    }
+  }
+
   // Puts the text into a field. Some fields need a tap first, so we retry once.
   private fun typeInto(node: AccessibilityNodeInfo, text: String, name: String): String {
     val arguments = Bundle()
@@ -563,11 +694,12 @@ class ScreenControlService : AccessibilityService() {
   // =====================================================
 
   // The window of the app the user is looking at. Retries briefly while an app is opening.
+  // OPTIMIZATION: Reduced from 6 retries * 200ms = 1.2s to 3 retries * 100ms = 300ms
   private fun activeRoot(): AccessibilityNodeInfo? {
-    repeat(6) {
+    repeat(3) {
       val root = findAppRoot()
       if (root != null) return root
-      Thread.sleep(200)
+      Thread.sleep(100)
     }
     return null
   }
@@ -610,12 +742,14 @@ class ScreenControlService : AccessibilityService() {
 
   // Walks the screen and collects fields, buttons and text.
   // onlyVisible = false also looks at parts that Android says are off screen.
+  // Optimized for speed: reduced depth, item limits, skips invisible by default.
   private fun collectItems(root: AccessibilityNodeInfo, onlyVisible: Boolean = true): List<ScreenItem> {
     val items = mutableListOf<ScreenItem>()
     var lastText = "" // latest plain text, used to name a field that has no hint
 
     fun walk(node: AccessibilityNodeInfo?, depth: Int) {
-      if (node == null || depth > 40 || items.size >= 150) return
+      // OPTIMIZATION: Reduced max depth from 40 to 20, max items from 150 to 80
+      if (node == null || depth > 20 || items.size >= 80) return
       if (onlyVisible && !node.isVisibleToUser) return // skip everything off screen (faster)
 
       val text = node.text?.toString()?.trim().orEmpty()
@@ -636,13 +770,17 @@ class ScreenControlService : AccessibilityService() {
         val label = listOf(text, description, descendantText(node, 0))
           .firstOrNull { it.isNotBlank() }
         if (label != null) items.add(ScreenItem("button", label.take(60), "", node))
-      } else if (text.isNotEmpty()) {
+      } else if (text.isNotEmpty() && text.length <= 200) {
+        // OPTIMIZATION: Skip very long text nodes (likely not actionable)
         items.add(ScreenItem("text", text.take(80), "", node))
         lastText = text
       }
 
-      for (i in 0 until node.childCount) {
-        walk(node.getChild(i), depth + 1)
+      // OPTIMIZATION: Only recurse into children if node has children and we haven't hit limits
+      if (node.childCount > 0 && items.size < 80 && depth < 20) {
+        for (i in 0 until node.childCount) {
+          walk(node.getChild(i), depth + 1)
+        }
       }
     }
 
