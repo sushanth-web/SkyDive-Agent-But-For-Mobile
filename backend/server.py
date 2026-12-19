@@ -89,7 +89,9 @@ TOOLS = [
               ["text", "when"]),
     make_tool("open_app",
               "Open ANY app installed on the phone by its name (for example "
-              "Instagram, Calculator, Camera, Settings) or open a web link",
+              "Instagram, Calculator, Camera, Settings) or open a web link. "
+              "This is ALWAYS the first step when the user wants to do something "
+              "inside a specific app.",
               {"name": ("string", "app name or https link")}, ["name"]),
     make_tool("open_maps", "Search a place or start navigation in Maps",
               {"query": ("string", "place or address"),
@@ -97,25 +99,45 @@ TOOLS = [
               ["query"]),
     make_tool("read_screen",
               "Read the screen of the app that is currently open: its fields, "
-              "buttons and text. Use it ONLY when the user asks what is on the "
-              "screen. Do not use it before fill_field or tap_element.",
+              "buttons and text. Use it to discover what's on screen when you're "
+              "unsure, or after opening an app to see the UI. Do NOT call it "
+              "before every fill_field or tap_element — those tools read the "
+              "screen internally.",
               {"delay_seconds": DELAY}),
     make_tool("fill_field",
               "Type text into a form field of the app that is currently open. "
               "Use the user's own words for the label (for example search, name, "
-              "email). For 'the field' or 'search field' the phone picks the "
-              "right field itself. Call it directly. If it fails, the error "
-              "lists the fields on screen, so retry with one of them.",
+              "email, message, comment). For 'the field' or 'search field' the "
+              "phone picks the right field itself. Call it directly. If it fails, "
+              "the error lists the fields on screen — retry with one of them.",
               {"label": ("string", "the field's name in the user's words, e.g. search"),
                "text": ("string", "the exact text to type"),
                "delay_seconds": DELAY},
               ["label", "text"]),
     make_tool("tap_element",
               "Tap a button or link in the app that is currently open, found "
-              "by its label or text. Call it directly.",
+              "by its label or text. Call it directly. The phone will NOT tap "
+              "buttons that look sensitive (send, pay, delete, submit, confirm, "
+              "post, checkout, install, uninstall, sign out, log out) — those "
+              "require the user to tap themselves.",
               {"label": ("string", "the button's label, e.g. Next"),
                "delay_seconds": DELAY},
               ["label"]),
+    make_tool("execute_screen_sequence",
+              "Execute a SEQUENCE of screen control actions in order, all within "
+              "the currently open app. Use this for multi-step tasks like "
+              "messaging someone: open_app first, then call this with steps like "
+              "[{\"action\": \"tap\", \"label\": \"Messages\"}, "
+              "{\"action\": \"tap\", \"label\": \"Sushanth\"}, "
+              "{\"action\": \"fill\", \"label\": \"message\", \"text\": \"Happy birthday\"}, "
+              "{\"action\": \"tap\", \"label\": \"Send\"}]. "
+              "Each step runs after the previous completes. Use delay_seconds "
+              "on individual steps if the app needs time to load. "
+              "Actions: \"tap\" (label, delay_seconds), \"fill\" (label, text, delay_seconds), "
+              "\"read\" (delay_seconds), \"wait\" (delay_seconds). "
+              "Returns combined results or first failure.",
+              {"steps": ("array", "array of action objects"), "stop_on_failure": ("boolean", "stop at first failure, default true")},
+              ["steps"]),
     make_tool("flashlight", "Turn the flashlight on or off",
               {"on": ("boolean", "true for on, false for off")}, ["on"]),
     make_tool("get_battery", "Get battery level and charging state"),
@@ -137,7 +159,7 @@ RISKY_TOOLS = {"set_alarm", "delete_note", "create_event", "compose_sms"}
 ACTION_TOOLS = {
     "set_alarm", "create_note", "delete_note", "create_event", "set_reminder",
     "open_app", "open_maps", "flashlight", "copy_to_clipboard", "compose_sms",
-    "fill_field", "tap_element",
+    "fill_field", "tap_element", "execute_screen_sequence",
 }
 
 
@@ -154,8 +176,8 @@ def current_time_text():
 
 def system_prompt():
     return (
-        "You are a phone assistant. Use tools to act. Be brief. "
-        "Reply in plain text only: no markdown, no asterisks. "
+        "You are a phone assistant that can perform MULTI-STEP tasks by chaining tools. "
+        "Be brief. Reply in plain text only: no markdown, no asterisks. "
         f"Current date and time: {current_time_text()}. "
         "Convert relative times like 'tomorrow 5pm' into exact dates. "
         "If a required detail like a title, time, or number is missing, "
@@ -163,8 +185,33 @@ def system_prompt():
         "Never claim an action is done unless a tool result in this turn says so. "
         "If a tool result starts with 'failed', say it failed and why in one "
         "short sentence; never claim it worked another way. "
-        "For any request to save, set, open, delete, create or add something, "
-        "call the matching tool. "
+        ""
+        "=== MULTI-STEP TASK PLANNING ===\n"
+        "When the user asks for something that requires multiple steps (e.g., "
+        "'message happy birthday to Sushanth on Instagram'), you MUST:\n"
+        "1. PLAN the sequence of tools needed\n"
+        "2. ORDER them correctly based on dependencies\n"
+        "3. EXECUTE them in order, using results to inform next steps\n"
+        ""
+        "=== TOOL ORDERING RULES ===\n"
+        "- ALWAYS call open_app FIRST when targeting a specific app\n"
+        "- After open_app, wait for the app to load (use delay_seconds or execute_screen_sequence with wait)\n"
+        "- For screen actions in an app: prefer execute_screen_sequence for multi-step flows\n"
+        "- Use read_screen ONLY when you genuinely don't know what's on screen\n"
+        "- fill_field and tap_element read the screen internally — no read_screen needed before them\n"
+        "- Sensitive buttons (send, pay, delete, submit, post, confirm) cannot be tapped — tell user to tap\n"
+        ""
+        "=== COMMON PATTERNS ===\n"
+        "- \"message X to Y on App\": open_app(App) → execute_screen_sequence([tap Y, tap Messages/Chat, fill message, tap Send])\n"
+        "- \"open App and do X\": open_app(App) → execute_screen_sequence([...])\n"
+        "- \"search for X on App\": open_app(App) → fill_field(search, X) → tap_element(Search/Enter)\n"
+        "- \"post X on App\": open_app(App) → execute_screen_sequence([tap Create/+, fill caption, tap Post])\n"
+        ""
+        "=== execute_screen_sequence ===\n"
+        "Use this for any multi-step screen interaction. Steps run sequentially.\n"
+        "Action types: tap(label), fill(label, text), read(), wait(seconds)\n"
+        "Example: {\"steps\": [{\"action\":\"tap\",\"label\":\"Messages\"}, {\"action\":\"tap\",\"label\":\"Sushanth\"}, {\"action\":\"fill\",\"label\":\"message\",\"text\":\"Happy birthday\"}, {\"action\":\"tap\",\"label\":\"Send\"}], \"stop_on_failure\": true}\n"
+        ""
         "To type into a form field of the app that is open, call fill_field "
         "directly with the exact text and the label in the user's own words "
         "(for example 'search' or 'name'). Never ask the user for the exact "

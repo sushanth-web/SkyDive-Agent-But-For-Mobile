@@ -243,7 +243,9 @@ export default function App() {
     ws.send(JSON.stringify({ type: "user_message", text: clean }));
     setWaiting((n) => n + 1);
   };
-  sendTextRef.current = sendText;
+  useEffect(() => {
+    sendTextRef.current = sendText;
+  }, [sendText]);
 
   const sendTypedMessage = () => {
     sendText(input);
@@ -259,11 +261,14 @@ export default function App() {
 
   // Is the bubble already on from earlier?
   useEffect(() => {
-    try {
-      setBubbleOn(ScreenControl.isBubbleOn());
-    } catch {
-      // module not ready yet
-    }
+    const timeout = setTimeout(() => {
+      try {
+        setBubbleOn(ScreenControl.isBubbleOn());
+      } catch {
+        // module not ready yet
+      }
+    }, 0);
+    return () => clearTimeout(timeout);
   }, []);
 
   const toggleBubble = async () => {

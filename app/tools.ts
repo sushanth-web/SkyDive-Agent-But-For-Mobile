@@ -12,6 +12,7 @@ import * as Location from "expo-location";
 import * as SMS from "expo-sms";
 import { InstalledApps, RNLauncherKitHelper } from "react-native-launcher-kit";
 import { Platform } from "react-native";
+import { AndroidImportance } from "expo-notifications/build/NotificationChannelManager.types";
 import * as ScreenControl from "./modules/screen-control";
 
 type Args = Record<string, any>;
@@ -104,7 +105,7 @@ async function setReminder(args: Args) {
   if (Platform.OS === "android") {
     await Notifications.setNotificationChannelAsync("default", {
       name: "default",
-      importance: Notifications.AndroidImportance.MAX,
+      importance: AndroidImportance.MAX,
     });
   }
 
@@ -274,6 +275,75 @@ async function tapElement(args: Args) {
   return await ScreenControl.tapElement(String(args.label));
 }
 
+// Execute a sequence of screen actions in order
+interface ScreenStep {
+  action: "tap" | "fill" | "read" | "wait";
+  label?: string;
+  text?: string;
+  delay_seconds?: number;
+}
+
+async function executeScreenSequence(args: Args) {
+  const problem = await getReadyForScreenControl(args);
+  if (problem) return problem;
+
+  if (!Array.isArray(args.steps)) {
+    return "failed: steps must be an array";
+  }
+  const steps = args.steps as ScreenStep[];
+  const stopOnFailure = args.stop_on_failure !== false;
+  const results: string[] = [];
+
+  for (let i = 0; i < steps.length; i++) {
+    const step = steps[i];
+    let result: string;
+
+    // Apply step-level delay if specified
+    if (step.delay_seconds && step.delay_seconds > 0) {
+      const seconds = Math.min(Math.max(step.delay_seconds, 0), 15);
+      await sleep(seconds * 1000);
+    }
+
+    switch (step.action) {
+      case "tap":
+        if (!step.label) {
+          result = "failed: tap action requires label";
+        } else {
+          result = await ScreenControl.tapElement(step.label);
+        }
+        break;
+
+      case "fill":
+        if (!step.label || !step.text) {
+          result = "failed: fill action requires label and text";
+        } else {
+          result = await ScreenControl.fillField(step.label, step.text);
+        }
+        break;
+
+      case "read":
+        result = await ScreenControl.readScreen();
+        break;
+
+      case "wait":
+        // Already handled above via delay_seconds
+        result = "waited";
+        break;
+
+      default:
+        result = `failed: unknown action "${step.action}"`;
+    }
+
+    results.push(`Step ${i + 1} (${step.action}): ${result}`);
+
+    if (stopOnFailure && result.startsWith("failed")) {
+      return results.join(" | ");
+    }
+  }
+
+  return results.join(" | ");
+}
+
 // ---------- Phone info and actions ----------
 
 function flashlight(args: Args) {
@@ -332,6 +402,7 @@ const TOOL_FUNCTIONS: Record<string, (args: Args) => Promise<string> | string> =
   read_screen: readScreen,
   fill_field: fillField,
   tap_element: tapElement,
+  execute_screen_sequence: executeScreenSequence,
   flashlight: flashlight,
   get_battery: getBattery,
   copy_to_clipboard: copyToClipboard,
