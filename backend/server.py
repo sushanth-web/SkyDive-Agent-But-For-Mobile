@@ -32,6 +32,9 @@ TIMEZONE = os.environ.get("TZ_NAME", "Asia/Kolkata")
 MAX_STEPS = 4       # max model calls for one user message
 MAX_HISTORY = 8     # keep only recent context for lower latency
 MAX_TOKENS = 240    # limit on model reply length
+RATE_LIMIT_RETRIES = int(os.environ.get("RATE_LIMIT_RETRIES", "5"))
+RATE_LIMIT_RETRY_DELAY = float(os.environ.get("RATE_LIMIT_RETRY_DELAY", "1"))
+MODEL_TIMEOUT_SECONDS = float(os.environ.get("MODEL_TIMEOUT_SECONDS", "45"))
 
 if not os.environ.get("GROQ_API_KEY"):
     raise RuntimeError("Set GROQ_API_KEY in your .env file first")
@@ -185,10 +188,16 @@ TOOLS = [
               {"number": ("string", "phone number"),
                "message": ("string", "message text")},
               ["number", "message"]),
+    make_tool("make_call", "Call a person from the phone contacts",
+              {"name": ("string", "contact name")}, ["name"]),
+    make_tool("send_message", "Open a text message to a contact from the phone contacts",
+              {"name": ("string", "contact name"),
+               "message": ("string", "message text")},
+              ["name", "message"]),
 ]
 
-# These tools make the phone ask "Allow?" before running.
-RISKY_TOOLS = {"set_alarm", "delete_note", "create_event", "compose_sms"}
+# No confirmation dialog: actions run immediately on the phone.
+RISKY_TOOLS = set()
 
 # FAST PATH: after these tools succeed we reply with the result right away,
 # without asking the model again. (Lookup tools like list_notes, list_events,
@@ -196,6 +205,7 @@ RISKY_TOOLS = {"set_alarm", "delete_note", "create_event", "compose_sms"}
 ACTION_TOOLS = {
     "set_alarm", "create_note", "delete_note", "create_event", "set_reminder",
     "open_app", "close_app", "open_maps", "flashlight", "copy_to_clipboard", "compose_sms",
+    "make_call", "send_message",
     "fill_field", "tap_element", "hold_element", "scroll", "swipe",
     "remove_from_recents", "execute_screen_sequence",
 }
@@ -249,6 +259,9 @@ def system_prompt():
         "- \"scroll down/up\": scroll(down/up)\n"
         "- \"long press X\": hold_element(X)\n"
         "- \"close app and remove from recents\": close_app() → remove_from_recents()\n"
+        "- \"call Teja\": make_call(name='Teja')\n"
+        "- \"send hello to Teja\": send_message(name='Teja', message='hello')\n"
+        "- \"send this message to Teja\": send_message(name='Teja', message='this message')\n"
         ""
         "=== execute_screen_sequence ===\n"
         "Use this for any multi-step screen interaction. Steps run sequentially.\n"
@@ -267,6 +280,8 @@ def system_prompt():
         "- scroll(direction, amount=medium): scroll a list/feed (up, down, left, right)\n"
         "- swipe(gesture): system gestures - swipe_back, swipe_home, swipe_left, swipe_right, swipe_up, swipe_down\n"
         "- remove_from_recents(package_name?): remove app from recent apps list\n"
+        "- make_call(name): resolve a contact name and start a call\n"
+        "- send_message(name, message): resolve a contact name and open the SMS composer\n"
         ""
         "To type into a form field of the app that is open, call fill_field "
         "directly with the exact text and the label in the user's own words "
@@ -301,8 +316,8 @@ def trim_history(history):
 
 
 async def ask_model(history, force_tool=False):
-    """Call the model. Retries if it produces a broken tool call."""
-    for attempt in range(3):
+    """Call the model, retrying provider and tool-format failures."""
+    for attempt in range(RATE_LIMIT_RETRIES):
         try:
             return await asyncio.wait_for(
                 client.chat.completions.create(
@@ -313,11 +328,15 @@ async def ask_model(history, force_tool=False):
                     temperature=0,
                     max_tokens=MAX_TOKENS,
                 ),
-                timeout=30,
+                timeout=MODEL_TIMEOUT_SECONDS,
             )
+        except RateLimitError:
+            if attempt + 1 >= RATE_LIMIT_RETRIES:
+                raise
+            await asyncio.sleep(RATE_LIMIT_RETRY_DELAY * (attempt + 1))
         except BadRequestError as error:
-            if "tool_use_failed" in str(error) and attempt < 2:
-                continue  # try again
+            if "tool_use_failed" in str(error) and attempt + 1 < RATE_LIMIT_RETRIES:
+                continue
             raise
 
 

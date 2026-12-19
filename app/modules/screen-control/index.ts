@@ -7,6 +7,10 @@ export type BubbleState = "idle" | "listening" | "thinking" | "working" | "done"
 
 // ----- Screen control -----
 
+export function setFlashlight(on: boolean): string {
+  return ScreenControl.setFlashlight(on);
+}
+
 // Is the accessibility service switched on in Android settings?
 export function isEnabled(): boolean {
   return ScreenControl.isEnabled();

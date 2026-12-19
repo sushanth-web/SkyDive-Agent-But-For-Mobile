@@ -3,6 +3,9 @@ package expo.modules.screencontrol
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
+import android.content.Context
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -12,6 +15,21 @@ private const val NOT_ENABLED =
 
 // Connects the JavaScript functions to the native code.
 class ScreenControlModule : Module() {
+  private fun setFlashlight(on: Boolean): String {
+    val context = appContext.reactContext ?: return "failed: no app context"
+    return try {
+      val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+      val cameraId = cameraManager.cameraIdList.firstOrNull { id ->
+        cameraManager.getCameraCharacteristics(id)
+          .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+      } ?: return "failed: flashlight unavailable"
+      cameraManager.setTorchMode(cameraId, on)
+      "flashlight ${if (on) "on" else "off"}"
+    } catch (error: Exception) {
+      "failed: ${error.message ?: "could not change flashlight"}"
+    }
+  }
+
   override fun definition() = ModuleDefinition {
     Name("ScreenControl")
 
@@ -32,6 +50,10 @@ class ScreenControlModule : Module() {
 
     Function("isEnabled") {
       ScreenControlService.instance != null
+    }
+
+    Function("setFlashlight") { on: Boolean ->
+      setFlashlight(on)
     }
 
     Function("openAccessibilitySettings") {

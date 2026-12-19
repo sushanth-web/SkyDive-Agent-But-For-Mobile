@@ -5,20 +5,18 @@ import {
   TextInput,
   FlatList,
   Pressable,
-  Alert,
-  AppState,
   KeyboardAvoidingView,
   Platform,
   StyleSheet,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
-import { CameraView, useCameraPermissions } from "expo-camera";
+import { useCameraPermissions } from "expo-camera";
 import * as Speech from "expo-speech";
 import {
   ExpoSpeechRecognitionModule,
   useSpeechRecognitionEvent,
 } from "expo-speech-recognition";
-import { runTool, registerTorch } from "./tools";
+import { runTool } from "./tools";
 import { parseQuickCommand } from "./quick";
 import * as ScreenControl from "./modules/screen-control";
 
@@ -34,9 +32,6 @@ const VOICE_LANGUAGE = "en-IN";
 
 // Example commands shown before you send your first message.
 const SUGGESTIONS = ["What's my battery?", "Set an alarm for 6 am", "Save a note: buy milk"];
-
-// Quick commands that must ask "Allow?" first.
-const QUICK_NEEDS_APPROVAL = new Set(["set_alarm"]);
 
 // Text shown on the floating bubble while a tool is running.
 const WORKING_TEXT: Record<string, string> = {
@@ -88,25 +83,6 @@ function summarize(tool: string, result: string): { state: ScreenControl.BubbleS
   return { state: "done", text: result };
 }
 
-// Shows a Yes/No question.
-// Over another app, the question appears on the floating bubble instead.
-function askUser(title: string, body: string): Promise<boolean> {
-  if (AppState.currentState !== "active") {
-    return ScreenControl.askApproval(`${title}\n${body}`);
-  }
-  return new Promise((resolve) => {
-    Alert.alert(
-      title,
-      body,
-      [
-        { text: "No", style: "cancel", onPress: () => resolve(false) },
-        { text: "Yes", onPress: () => resolve(true) },
-      ],
-      { cancelable: false }
-    );
-  });
-}
-
 // "alarm set for 17:00" -> "Alarm set for 17:00."
 function sentence(text: string): string {
   const capitalized = text.charAt(0).toUpperCase() + text.slice(1);
@@ -121,7 +97,6 @@ export default function App() {
   const [listening, setListening] = useState(false);
   const [speakOn, setSpeakOn] = useState(true); // read replies out loud
   const [bubbleOn, setBubbleOn] = useState(false); // floating mic over other apps
-  const [torchOn, setTorchOn] = useState(false);
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
 
   const socket = useRef<WebSocket | null>(null);
@@ -205,17 +180,7 @@ export default function App() {
 
         bubble("working", WORKING_TEXT[message.tool] ?? "Working...");
 
-        // Risky tools need your approval first.
-        let result: string;
-        const approved =
-          !message.needs_approval ||
-          (await askUser("Allow action?", `${message.tool}\n${JSON.stringify(message.args)}`));
-
-        if (approved) {
-          result = await runTool(message.tool, message.args);
-        } else {
-          result = "denied by user";
-        }
+        const result = await runTool(message.tool, message.args);
 
         // Check again before sending result
         if (abortControllerRef.current?.signal.aborted) {
@@ -253,11 +218,6 @@ export default function App() {
 
   useEffect(() => {
     if (cameraPermission && !cameraPermission.granted) requestCameraPermission();
-    registerTorch((on) => {
-      if (!cameraPermission?.granted) return false;
-      setTorchOn(on);
-      return true;
-    });
   }, [cameraPermission, requestCameraPermission]);
 
   // ---------- Sending messages ----------
@@ -267,17 +227,6 @@ export default function App() {
   const runQuickCommand = useCallback(async (text: string): Promise<boolean> => {
     const quick = parseQuickCommand(text);
     if (!quick) return false;
-
-    if (QUICK_NEEDS_APPROVAL.has(quick.tool)) {
-      const approved = await askUser(
-        "Allow action?",
-        `${quick.tool}\n${JSON.stringify(quick.args)}`
-      );
-      if (!approved) {
-        say("Okay, cancelled.");
-        return true;
-      }
-    }
 
     bubble("working", WORKING_TEXT[quick.tool] ?? "Working...");
     const result = await runTool(quick.tool, quick.args);
@@ -461,11 +410,6 @@ export default function App() {
     >
       <StatusBar style="light" />
 
-      {/* Hidden 1px camera, only used to turn the flashlight on and off */}
-      {cameraPermission?.granted && (
-        <CameraView style={styles.hiddenCamera} facing="back" enableTorch={torchOn} />
-      )}
-
       {/* Top bar: title, connection status, floating mic switch, voice replies switch */}
       <View style={styles.header}>
         <View>
@@ -552,7 +496,6 @@ export default function App() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
-  hiddenCamera: { width: 1, height: 1, position: "absolute" },
 
   header: {
     flexDirection: "row",

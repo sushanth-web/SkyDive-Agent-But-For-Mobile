@@ -23,7 +23,7 @@ export function parseQuickCommand(text: string): QuickCommand | null {
 
   // "turn on the flashlight", "flashlight off", "torch on"
   const light = t.match(
-    /^(?:please )?(?:turn |switch )?(on |off )?(?:the )?(?:flashlight|torch)(?: (on|off))?$/
+    /^(?:please )?(?:turn |switch )?(on |off )?(?:the )?(?:flashlight|torch|flash)(?: (on|off))?$/
   );
   if (light) {
     const state = (light[1] ?? light[2] ?? "").trim();
@@ -61,6 +61,37 @@ export function parseQuickCommand(text: string): QuickCommand | null {
   const open = t.match(/^(?:please )?(?:open|launch|start)\s+(?:the )?(.+?)(?: app)?$/);
   if (open) return { tool: "open_app", args: { name: open[1] } };
 
+  let original = text.trim().replace(/[.!?]+$/, "");
+
+  // "call Teja", "phone Teja"
+  const call = original.match(
+    /^(?:please\s+)?(?:call|phone|ring)\s+(?:up\s+)?(.+?)(?:\s+on\s+(?:phone|phone call))?$/i
+  );
+  if (call) {
+    return {
+      tool: "make_call",
+      args: { name: stripQuotes(call[1]) },
+    };
+  }
+
+  // "send this message to Teja", "send hello to Teja"
+  const sendMessageTo = original.match(
+    /^(?:please\s+)?send\s+(?:(?:this\s+)?message\s+)?(.+?)\s+(?:to|for)\s+(.+)$/i
+  );
+  if (sendMessageTo) {
+    const possibleMessage = stripQuotes(sendMessageTo[1]);
+    const name = stripQuotes(sendMessageTo[2]);
+    if (name) {
+      return {
+        tool: "send_message",
+        args: {
+          name,
+          message: possibleMessage && possibleMessage !== "this" ? possibleMessage : "this message",
+        },
+      };
+    }
+  }
+
   // Common screen commands stay local and can cancel/replace a previous request instantly.
   const scrollDirection = t.match(
     /^scroll\s+(up|down|left|right)(?:\s+(a\s+)?(small|little|medium|large|big))?$/
@@ -85,8 +116,6 @@ export function parseQuickCommand(text: string): QuickCommand | null {
 
   // ---------- Controlling the app that is open ----------
   // These keep the original capital letters, because the text you say is typed as-is.
-  let original = text.trim().replace(/[.!?]+$/, "");
-
   // "..., in 5 seconds" or "wait 5 seconds" at the end means: wait before acting.
   let delay = 0;
   const delayMatch = original.match(/[,\s]+(?:in|after|wait)\s+(\d+)\s*(?:sec|secs|second|seconds)$/i);

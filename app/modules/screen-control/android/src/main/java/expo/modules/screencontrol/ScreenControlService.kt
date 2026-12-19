@@ -21,6 +21,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.ImageView
 import kotlin.math.abs
 
 // One thing found on the screen.
@@ -70,7 +71,7 @@ class ScreenControlService : AccessibilityService() {
   private val mainHandler = Handler(Looper.getMainLooper())
   private var windowManager: WindowManager? = null
   private var bubbleContainer: LinearLayout? = null
-  private var bubbleButton: TextView? = null
+  private var bubbleButton: ImageView? = null
   private var statusLabel: TextView? = null
   private var bubbleParams: WindowManager.LayoutParams? = null
   private var recognizer: SpeechRecognizer? = null
@@ -415,10 +416,10 @@ class ScreenControlService : AccessibilityService() {
       windowManager = wm
 
       // The round mic button
-      val button = TextView(this)
-      button.text = "\uD83C\uDFA4"
-      button.textSize = 24f
-      button.gravity = Gravity.CENTER
+      val button = ImageView(this)
+      button.setImageResource(R.drawable.ic_modern_mic)
+      button.scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
+      button.setPadding(dp(14), dp(14), dp(14), dp(14))
       button.layoutParams = LinearLayout.LayoutParams(dp(56), dp(56))
 
       // The small text next to it (what you said, progress, results)

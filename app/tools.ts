@@ -10,6 +10,7 @@ import * as Battery from "expo-battery";
 import * as Clipboard from "expo-clipboard";
 import * as Location from "expo-location";
 import * as SMS from "expo-sms";
+import * as Contacts from "expo-contacts";
 import { InstalledApps, RNLauncherKitHelper } from "react-native-launcher-kit";
 import { Platform } from "react-native";
 import { AndroidImportance } from "expo-notifications/build/NotificationChannelManager.types";
@@ -48,13 +49,6 @@ async function loadNotes(): Promise<Note[]> {
 
 async function saveNotes(notes: Note[]) {
   await AsyncStorage.setItem("notes", JSON.stringify(notes));
-}
-
-// The flashlight needs a camera view that lives in App.tsx.
-// App.tsx gives us a function to switch it on and off.
-let torchSwitch: (on: boolean) => boolean = () => false;
-export function registerTorch(fn: (on: boolean) => boolean) {
-  torchSwitch = fn;
 }
 
 // ---------- Notes ----------
@@ -407,8 +401,8 @@ async function removeFromRecents(args: Args) {
 
 function flashlight(args: Args) {
   const on = isTrue(args.on);
-  const worked = torchSwitch(on);
-  return worked ? `flashlight ${on ? "on" : "off"}` : "failed: camera permission needed";
+  const result = ScreenControl.setFlashlight(on);
+  return result;
 }
 
 async function getBattery() {
@@ -446,6 +440,51 @@ async function composeSms(args: Args) {
   return "message composer opened, user must press send";
 }
 
+function simplifyName(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+async function findContactPhone(name: string): Promise<{ name: string; number: string } | null> {
+  const permission = await Contacts.requestPermissionsAsync();
+  if (!permission.granted) return null;
+
+  const result = await Contacts.getContactsAsync({
+    fields: [Contacts.Fields.PhoneNumbers],
+  });
+  const wanted = simplifyName(name);
+  if (!wanted) return null;
+
+  const matches = result.data
+    .map((contact) => ({
+      name: contact.name ?? "",
+      number: contact.phoneNumbers?.find((phone) => phone.number)?.number?.trim() ?? "",
+    }))
+    .filter((contact) => contact.name && contact.number);
+
+  const exact = matches.filter((contact) => simplifyName(contact.name) === wanted);
+  const starts = matches.filter((contact) => simplifyName(contact.name).startsWith(wanted));
+  const contains = matches.filter((contact) => simplifyName(contact.name).includes(wanted));
+  const match = exact[0] ?? starts[0] ?? contains[0];
+  return match ?? null;
+}
+
+async function makeCall(args: Args) {
+  const contact = await findContactPhone(String(args.name));
+  if (!contact) return `failed: no contact matches "${String(args.name)}"`;
+
+  await Linking.openURL(`tel:${contact.number}`);
+  return `calling ${contact.name}`;
+}
+
+async function sendMessage(args: Args) {
+  const contact = await findContactPhone(String(args.name));
+  if (!contact) return `failed: no contact matches "${String(args.name)}"`;
+
+  const message = String(args.message);
+  await SMS.sendSMSAsync([contact.number], message);
+  return `message composer opened for ${contact.name}`;
+}
+
 // ---------- Tool list (names must match the server's tool names) ----------
 
 const TOOL_FUNCTIONS: Record<string, (args: Args) => Promise<string> | string> = {
@@ -472,6 +511,8 @@ const TOOL_FUNCTIONS: Record<string, (args: Args) => Promise<string> | string> =
   copy_to_clipboard: copyToClipboard,
   get_location: getLocation,
   compose_sms: composeSms,
+  make_call: makeCall,
+  send_message: sendMessage,
 };
 
 // App.tsx calls this. It never throws: errors become "failed: ..." text,
