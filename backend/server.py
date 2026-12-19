@@ -29,9 +29,9 @@ load_dotenv()  # reads GROQ_API_KEY etc. from the .env file
 APP_TOKEN = os.environ.get("APP_TOKEN", "change-me")  # must match the app
 MODEL = os.environ.get("MODEL", "openai/gpt-oss-20b")
 TIMEZONE = os.environ.get("TZ_NAME", "Asia/Kolkata")
-MAX_STEPS = 6       # max model calls for one user message
-MAX_HISTORY = 16    # how many past messages to remember (less = faster)
-MAX_TOKENS = 400    # limit on the length of each model reply (less = faster)
+MAX_STEPS = 4       # max model calls for one user message
+MAX_HISTORY = 8     # keep only recent context for lower latency
+MAX_TOKENS = 240    # limit on model reply length
 
 if not os.environ.get("GROQ_API_KEY"):
     raise RuntimeError("Set GROQ_API_KEY in your .env file first")
@@ -112,7 +112,10 @@ TOOLS = [
               "Type text into a form field of the app that is currently open. "
               "Use the user's own words for the label (for example search, name, "
               "email, message, comment). For 'the field' or 'search field' the "
-              "phone picks the right field itself. Call it directly. If it fails, "
+              "phone picks the right field itself. For 'type X', 'type in X', "
+              "'enter X', or 'write X' with no field name, use label='search' "
+              "so the phone chooses the current, search, or only field. "
+              "Call it directly. If it fails, "
               "the error lists the fields on screen — retry with one of them.",
               {"label": ("string", "the field's name in the user's words, e.g. search"),
                "text": ("string", "the exact text to type"),
@@ -267,7 +270,11 @@ def system_prompt():
         ""
         "To type into a form field of the app that is open, call fill_field "
         "directly with the exact text and the label in the user's own words "
-        "(for example 'search' or 'name'). Never ask the user for the exact "
+        "(for example 'search' or 'name'). When the user says 'type X', "
+        "'type in X', 'enter X', or 'write X' without naming a field, use "
+        "label='search'. The phone will prefer the currently focused field, "
+        "then a search-looking field, or the only available field. "
+        "Never ask the user for the exact "
         "label: the phone finds the right field. If fill_field fails, retry "
         "once with a label from the error message before answering. "
         "Do not call read_screen first. Never fill passwords, OTPs or card "
@@ -332,15 +339,19 @@ def to_history_entry(message):
     return entry
 
 
-async def send_text(ws, text):
+async def send_text(ws, text, request_id=None):
     """Show a message in the app. Ignore errors if the phone left."""
     try:
-        await ws.send_json({"type": "assistant_message", "text": text})
+        await ws.send_json({
+            "type": "assistant_message",
+            "text": text,
+            "request_id": request_id,
+        })
     except Exception:
         pass
 
 
-async def run_tool_call(call, call_phone):
+async def run_tool_call(call, call_phone, request_id):
     """Run one tool the model asked for, and return the result text."""
     try:
         args = json.loads(call.function.arguments or "{}")
@@ -348,20 +359,32 @@ async def run_tool_call(call, call_phone):
         return "failed: invalid arguments"
     if not isinstance(args, dict):
         args = {}
-    result = await call_phone(call.function.name, args)
+    result = await call_phone(call.function.name, args, request_id)
     return str(result)
 
 
 # ---------------------------------------------------------------
 # The agent loop: handles ONE user message
 # ---------------------------------------------------------------
-async def run_agent(ws, history, user_text, call_phone):
+async def run_agent(ws, history, user_text, call_phone, request_id, cancelled_requests):
     trim_history(history)
-    start = len(history)  # remember where we began, to undo on errors
-    history.append({"role": "user", "content": user_text})
+    own_entries = []
+    user_entry = {"role": "user", "content": user_text}
+    history.append(user_entry)
+    own_entries.append(user_entry)
+
+    def discard_own_entries():
+        if own_entries:
+            history[:] = [
+                entry for entry in history
+                if not any(entry is own_entry for own_entry in own_entries)
+            ]
 
     try:
         for _ in range(MAX_STEPS):
+            if request_id in cancelled_requests:
+                discard_own_entries()
+                return
             response = await ask_model(history)
             message = response.choices[0].message
 
@@ -370,20 +393,36 @@ async def run_agent(ws, history, user_text, call_phone):
                 response = await ask_model(history, force_tool=True)
                 message = response.choices[0].message
 
-            history.append(to_history_entry(message))
+            assistant_entry = to_history_entry(message)
+            history.append(assistant_entry)
+            own_entries.append(assistant_entry)
 
             # No tool needed: this is the final answer.
             if not message.tool_calls:
-                await send_text(ws, message.content or "Sorry, I couldn't do that.")
+                if request_id in cancelled_requests:
+                    discard_own_entries()
+                    return
+                await send_text(
+                    ws,
+                    message.content or "Sorry, I couldn't do that.",
+                    request_id,
+                )
                 return
 
             # Otherwise run each requested tool on the phone.
             results = []
             for call in message.tool_calls:
-                result = await run_tool_call(call, call_phone)
-                history.append(
-                    {"role": "tool", "tool_call_id": call.id, "content": result}
-                )
+                if request_id in cancelled_requests:
+                    discard_own_entries()
+                    return
+                result = await run_tool_call(call, call_phone, request_id)
+                tool_entry = {
+                    "role": "tool",
+                    "tool_call_id": call.id,
+                    "content": result,
+                }
+                history.append(tool_entry)
+                own_entries.append(tool_entry)
                 results.append((call.function.name, result))
 
             # FAST PATH: all tools were actions and all worked, so reply now.
@@ -392,19 +431,28 @@ async def run_agent(ws, history, user_text, call_phone):
                 for name, result in results
             ):
                 reply = " ".join(friendly(result) for _, result in results)
-                history.append({"role": "assistant", "content": reply})
-                await send_text(ws, reply)
+                reply_entry = {"role": "assistant", "content": reply}
+                history.append(reply_entry)
+                own_entries.append(reply_entry)
+                await send_text(ws, reply, request_id)
                 return
 
-        await send_text(ws, "Too many steps, stopping.")
+        await send_text(ws, "Too many steps, stopping.", request_id)
 
     except RateLimitError:
-        del history[start:]  # undo this failed request
-        await send_text(ws, "Rate limit reached. Try again in a minute.")
+        discard_own_entries()
+        await send_text(ws, "Rate limit reached. Try again in a minute.", request_id)
+    except asyncio.CancelledError:
+        discard_own_entries()
+        return
     except Exception as error:
         print("agent error:", repr(error))
-        del history[start:]
-        await send_text(ws, f"Server error: {type(error).__name__} {error}")
+        discard_own_entries()
+        await send_text(
+            ws,
+            f"Server error: {type(error).__name__} {error}",
+            request_id,
+        )
 
 
 # ---------------------------------------------------------------
@@ -428,6 +476,8 @@ async def websocket_endpoint(ws: WebSocket, token: str = ""):
 
     inbox = asyncio.Queue()  # user messages waiting to be handled
     waiting = {}             # tool request id -> future that holds its result
+    active_agent_task = None
+    cancelled_requests = set()
 
     async def read_from_phone():
         """Runs in the background and sorts incoming messages."""
@@ -439,7 +489,17 @@ async def websocket_endpoint(ws: WebSocket, token: str = ""):
                     if future and not future.done():
                         future.set_result(data.get("result"))
                 elif data.get("type") == "user_message":
-                    await inbox.put(data.get("text", ""))
+                    await inbox.put({
+                        "type": "user_message",
+                        "text": data.get("text", ""),
+                        "request_id": data.get("request_id"),
+                    })
+                elif data.get("type") == "cancel_request":
+                    request_id = data.get("request_id")
+                    await inbox.put({
+                        "type": "cancel_request",
+                        "request_id": request_id,
+                    })
         except Exception:
             pass  # the phone disconnected
         finally:
@@ -448,31 +508,57 @@ async def websocket_endpoint(ws: WebSocket, token: str = ""):
                     future.set_result("failed: phone disconnected")
             await inbox.put(None)  # tells the main loop to stop
 
-    async def call_phone(tool_name, args):
+    async def call_phone(tool_name, args, client_request_id=None):
         """Ask the phone to run a tool and wait for its answer."""
-        request_id = str(uuid.uuid4())
+        tool_request_id = str(uuid.uuid4())
         future = asyncio.get_running_loop().create_future()
-        waiting[request_id] = future
+        waiting[tool_request_id] = future
         await ws.send_json({
             "type": "tool_request",
-            "id": request_id,
+            "id": tool_request_id,
             "tool": tool_name,
             "args": args,
             "needs_approval": tool_name in RISKY_TOOLS,
+            "request_id": client_request_id,
         })
         try:
             return await asyncio.wait_for(future, timeout=120)
         except asyncio.TimeoutError:
-            waiting.pop(request_id, None)
+            waiting.pop(tool_request_id, None)
             return "failed: phone did not respond"
 
     history = []
     reader_task = asyncio.create_task(read_from_phone())
     try:
         while True:
-            user_text = await inbox.get()
-            if user_text is None:
+            item = await inbox.get()
+            if item is None:
                 break
-            await run_agent(ws, history, user_text, call_phone)
+            if item.get("type") == "cancel_request":
+                request_id = item.get("request_id")
+                if request_id:
+                    cancelled_requests.add(request_id)
+                if active_agent_task and not active_agent_task.done():
+                    active_agent_task.cancel()
+                for future in waiting.values():
+                    if not future.done():
+                        future.set_result("cancelled by user")
+                waiting.clear()
+                continue
+            request_id = item.get("request_id")
+            if active_agent_task and not active_agent_task.done():
+                active_agent_task.cancel()
+            active_agent_task = asyncio.create_task(
+                run_agent(
+                    ws,
+                    history,
+                    item.get("text", ""),
+                    call_phone,
+                    request_id,
+                    cancelled_requests,
+                )
+            )
     finally:
+        if active_agent_task and not active_agent_task.done():
+            active_agent_task.cancel()
         reader_task.cancel()

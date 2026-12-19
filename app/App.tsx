@@ -130,6 +130,7 @@ export default function App() {
   const speakOnRef = useRef(true); // same as speakOn, but readable inside the socket handler
   const sendTextRef = useRef<(text: string) => void>(() => {});
   const abortControllerRef = useRef<AbortController | null>(null); // for cancelling in-flight requests
+  const activeRequestIdRef = useRef<string | null>(null);
 
   const addMessage = useCallback((who: ChatMessage["who"], text: string) => {
     const id = nextId.current++;
@@ -141,6 +142,12 @@ export default function App() {
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
+    }
+    const requestId = activeRequestIdRef.current;
+    activeRequestIdRef.current = null;
+    const ws = socket.current;
+    if (requestId && ws?.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: "cancel_request", request_id: requestId }));
     }
     // Stop any ongoing speech
     Speech.stop();
@@ -174,16 +181,25 @@ export default function App() {
 
     ws.onmessage = async (event) => {
       const message = JSON.parse(event.data);
+      const requestId = message.request_id;
+      if (requestId && activeRequestIdRef.current !== requestId) return;
 
       if (message.type === "assistant_message") {
         say(message.text);
         setWaiting((n) => Math.max(0, n - 1));
+        activeRequestIdRef.current = null;
+        abortControllerRef.current = null;
       }
 
       if (message.type === "tool_request") {
         // Check if request was cancelled
         if (abortControllerRef.current?.signal.aborted) {
-          ws.send(JSON.stringify({ type: "tool_result", id: message.id, result: "cancelled by user" }));
+          ws.send(JSON.stringify({
+            type: "tool_result",
+            id: message.id,
+            request_id: message.request_id,
+            result: "cancelled by user",
+          }));
           return;
         }
 
@@ -203,12 +219,22 @@ export default function App() {
 
         // Check again before sending result
         if (abortControllerRef.current?.signal.aborted) {
-          ws.send(JSON.stringify({ type: "tool_result", id: message.id, result: "cancelled by user" }));
+          ws.send(JSON.stringify({
+            type: "tool_result",
+            id: message.id,
+            request_id: message.request_id,
+            result: "cancelled by user",
+          }));
           return;
         }
 
         // Send the result back so the server can continue.
-        ws.send(JSON.stringify({ type: "tool_result", id: message.id, result }));
+        ws.send(JSON.stringify({
+          type: "tool_result",
+          id: message.id,
+          request_id: message.request_id,
+          result,
+        }));
         addMessage("tool", `${message.tool}: ${result}`);
 
         const outcome = summarize(message.tool, result);
@@ -273,6 +299,7 @@ export default function App() {
     // Create new abort controller for this request
     const controller = new AbortController();
     abortControllerRef.current = controller;
+    activeRequestIdRef.current = null;
 
     // 1) Simple commands run on the phone right away.
     if (await runQuickCommand(clean)) {
@@ -289,7 +316,9 @@ export default function App() {
       return;
     }
     bubble("thinking", "Thinking...");
-    ws.send(JSON.stringify({ type: "user_message", text: clean }));
+    const requestId = `${Date.now()}-${++nextId.current}`;
+    activeRequestIdRef.current = requestId;
+    ws.send(JSON.stringify({ type: "user_message", text: clean, request_id: requestId }));
     setWaiting((n) => n + 1);
 
     // Clean up abort controller when request completes (handled by assistant_message)

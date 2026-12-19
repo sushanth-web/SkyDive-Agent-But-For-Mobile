@@ -144,6 +144,27 @@ class ScreenControlService : AccessibilityService() {
 
     // Fastest: the field the keyboard is open on right now. No screen reading needed.
     if (generic) {
+      val wantsSearch = label.lowercase().split(Regex("[^a-z0-9]+"))
+        .any { it in setOf("search", "find", "query") }
+      if (wantsSearch) {
+        val fields = collectItems(root).filter { it.kind == "field" }
+        val searchFields = fields.filter { field ->
+          val name = field.label.lowercase()
+          name.contains("search") ||
+            name.contains("find") ||
+            name.contains("query") ||
+            name.contains("url") ||
+            name.contains("address")
+        }
+        if (searchFields.size == 1) {
+          return typeInto(searchFields[0].node, text, "\"${searchFields[0].label}\"")
+        }
+        if (searchFields.size > 1) {
+          val guess = guessField(searchFields)
+          return typeInto(guess.node, text, "\"${guess.label}\"")
+        }
+      }
+
       val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
       if (focused != null && isTextField(focused) && !focused.isPassword) {
         return typeInto(focused, text, "the field you are typing in")
@@ -253,19 +274,24 @@ class ScreenControlService : AccessibilityService() {
   }
 
   private fun performScroll(node: AccessibilityNodeInfo, direction: String, amount: String): String {
-    val action = when (direction) {
+    val action = when (direction.lowercase()) {
       "down" -> AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
       "up" -> AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-      "left", "right" -> {
-        // For horizontal scroll, we need to use different approach
-        // Try to use scroll forward/backward which may work for horizontal too
-        if (direction == "left") AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
-        else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-      }
+      "left" -> AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+      "right" -> AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
       else -> return "failed: invalid direction \"$direction\". Use up, down, left, or right."
     }
 
-    val worked = node.performAction(action)
+    val repeatCount = when (amount.lowercase()) {
+      "small", "little" -> 1
+      "large", "big" -> 4
+      else -> 2
+    }
+    var worked = false
+    repeat(repeatCount) {
+      if (node.performAction(action)) worked = true
+      else return@repeat
+    }
     return if (worked) "scrolled $direction ($amount)"
     else "failed: could not scroll $direction"
   }
@@ -351,10 +377,28 @@ class ScreenControlService : AccessibilityService() {
 
   // Picks the most likely field: the focused one, then a search-looking one, then the first.
   private fun guessField(fields: List<ScreenItem>): ScreenItem {
-    val searchWords = listOf("search", "find", "ask", "query", "url", "address", "message")
-    return fields.firstOrNull { it.node.isFocused }
-      ?: fields.firstOrNull { field -> searchWords.any { field.label.lowercase().contains(it) } }
-      ?: fields[0]
+    val searchWords = listOf(
+      "search", "find", "ask", "query", "url", "address",
+      "where", "location", "destination", "website"
+    )
+    val focused = fields.firstOrNull { it.node.isFocused }
+    if (focused != null) return focused
+
+    val searchField = fields.firstOrNull { field ->
+      val label = field.label.lowercase()
+      searchWords.any { label.contains(it) }
+    }
+    if (searchField != null) return searchField
+
+    val onlyField = if (fields.size == 1) fields[0] else null
+    if (onlyField != null) return onlyField
+
+    val likelyField = fields.firstOrNull { field ->
+      val label = field.label.lowercase()
+      listOf("name", "email", "phone", "message", "comment", "caption")
+        .any { label.contains(it) }
+    }
+    return likelyField ?: fields[0]
   }
 
   // =====================================================

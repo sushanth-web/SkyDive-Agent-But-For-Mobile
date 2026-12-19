@@ -61,6 +61,28 @@ export function parseQuickCommand(text: string): QuickCommand | null {
   const open = t.match(/^(?:please )?(?:open|launch|start)\s+(?:the )?(.+?)(?: app)?$/);
   if (open) return { tool: "open_app", args: { name: open[1] } };
 
+  // Common screen commands stay local and can cancel/replace a previous request instantly.
+  const scrollDirection = t.match(
+    /^scroll\s+(up|down|left|right)(?:\s+(a\s+)?(small|little|medium|large|big))?$/
+  );
+  if (scrollDirection) {
+    const amount = scrollDirection[3] ?? "medium";
+    return {
+      tool: "scroll",
+      args: {
+        direction: scrollDirection[1],
+        amount: amount === "little" ? "small" : amount === "big" ? "large" : amount,
+      },
+    };
+  }
+
+  if (/^(?:go\s+)?(?:back|back to (?:the )?(?:previous|last) (?:screen|page))$/.test(t)) {
+    return { tool: "swipe", args: { gesture: "swipe_back" } };
+  }
+  if (/^(?:go\s+)?(?:home|to (?:the )?home screen)$/.test(t)) {
+    return { tool: "swipe", args: { gesture: "swipe_home" } };
+  }
+
   // ---------- Controlling the app that is open ----------
   // These keep the original capital letters, because the text you say is typed as-is.
   let original = text.trim().replace(/[.!?]+$/, "");
@@ -94,6 +116,26 @@ export function parseQuickCommand(text: string): QuickCommand | null {
       tool: "fill_field",
       args: { label: fillIn[2], text: stripQuotes(fillIn[1]), delay_seconds: delay },
     };
+  }
+
+  // "type in hotels", "type Delhi", "enter best pizza"
+  // For generic typing, native screen control chooses the focused field,
+  // a search-looking field, or the most likely available field.
+  const typeIn = original.match(
+    /^(?:please\s+)?(?:type(?:\s+in)?|enter|write|put)\s+(?:in\s+)?(.+)$/i
+  );
+  if (typeIn) {
+    const text = stripQuotes(typeIn[1]);
+    if (text) {
+      return {
+        tool: "fill_field",
+        args: {
+          label: "search",
+          text,
+          delay_seconds: delay,
+        },
+      };
+    }
   }
 
   // "tap next", "click the continue button", "press on search"
