@@ -449,16 +449,20 @@ async function findContactPhone(name: string): Promise<{ name: string; number: s
   const permission = await Contacts.requestPermissionsAsync();
   if (!permission.granted) return null;
 
-  const result = await Contacts.getContactsAsync({
-    fields: [Contacts.Fields.PhoneNumbers],
-  });
+  const result = await Contacts.Contact.getAllDetails(
+    [
+      Contacts.ContactField.GIVEN_NAME,
+      Contacts.ContactField.FAMILY_NAME,
+      Contacts.ContactField.PHONES,
+    ],
+  );
   const wanted = simplifyName(name);
   if (!wanted) return null;
 
-  const matches = result.data
+  const matches = result
     .map((contact) => ({
-      name: contact.name ?? "",
-      number: contact.phoneNumbers?.find((phone) => phone.number)?.number?.trim() ?? "",
+      name: [contact.givenName, contact.familyName].filter(Boolean).join(" ").trim(),
+      number: contact.phones?.find((phone) => phone.number)?.number?.trim() ?? "",
     }))
     .filter((contact) => contact.name && contact.number);
 

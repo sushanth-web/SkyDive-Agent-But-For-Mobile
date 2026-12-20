@@ -4,7 +4,9 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.ImageDecoder
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.AnimatedImageDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -42,13 +44,6 @@ private const val COLOR_LISTENING = "#EF4444" // red
 private const val COLOR_WORKING = "#F59E0B"   // amber
 private const val COLOR_DONE = "#22C55E"      // green
 private const val COLOR_ERROR = "#B91C1C"     // dark red
-
-// Buttons with these words are never pressed. The user must tap them.
-private val SENSITIVE_WORDS = listOf(
-  "pay", "send", "submit", "buy", "order", "purchase", "confirm", "delete",
-  "remove", "transfer", "post", "checkout", "install", "uninstall",
-  "sign out", "log out"
-)
 
 // Words ignored when matching a spoken field name ("the search field" -> "search").
 private val IGNORED_WORDS = setOf("the", "field", "box", "bar", "input", "text")
@@ -215,11 +210,6 @@ class ScreenControlService : AccessibilityService() {
     }
 
     val button = matches[0]
-    if (isSensitive(button.label)) {
-      return "failed: \"${button.label}\" looks like a sensitive button (send, pay, delete, submit...), " +
-        "so I won't press it. Ask the user to tap it themselves."
-    }
-
     return if (button.node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) "tapped \"${button.label}\""
     else "failed: could not tap \"${button.label}\""
   }
@@ -240,10 +230,6 @@ class ScreenControlService : AccessibilityService() {
     }
 
     val element = matches[0]
-    if (isSensitive(element.label)) {
-      return "failed: \"${element.label}\" looks like a sensitive element, so I won't long-press it. Ask the user to do it themselves."
-    }
-
     return if (element.node.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)) "held \"${element.label}\" for ${durationMs}ms"
     else "failed: could not long-press \"${element.label}\""
   }
@@ -420,9 +406,9 @@ class ScreenControlService : AccessibilityService() {
 
       // The round mic button
       val button = ImageView(this)
-      button.setImageResource(R.drawable.ic_modern_mic)
+      loadAnimatedLogo(button)
       button.scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
-      button.setPadding(dp(14), dp(14), dp(14), dp(14))
+      button.setPadding(dp(3), dp(3), dp(3), dp(3))
       button.layoutParams = LinearLayout.LayoutParams(dp(56), dp(56))
 
       // The small text next to it (what you said, progress, results)
@@ -576,6 +562,25 @@ class ScreenControlService : AccessibilityService() {
     bubbleButton?.background = circle
   }
 
+  private fun loadAnimatedLogo(button: ImageView) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+      try {
+        val source = ImageDecoder.createSource(resources, R.raw.assistant_mic_loop)
+        val drawable = ImageDecoder.decodeDrawable(source) { decoder, _, _ ->
+          decoder.setTargetSampleSize(1)
+        }
+        if (drawable is AnimatedImageDrawable) {
+          drawable.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
+          drawable.start()
+        }
+        button.setImageDrawable(drawable)
+        button.scaleType = ImageView.ScaleType.CENTER_CROP
+        return
+      } catch (_: Exception) {}
+    }
+    button.setImageResource(R.drawable.ic_modern_mic)
+  }
+
   private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
   private fun onBubbleTapped() {
@@ -605,7 +610,7 @@ class ScreenControlService : AccessibilityService() {
     speech.setRecognitionListener(object : RecognitionListener {
       override fun onReadyForSpeech(params: Bundle?) {
         isListening = true
-        setStatus("listening", if (wakeMode) "Say \"Assistant\"" else "Listening...")
+        setStatus("listening", "Listening...")
       }
 
       override fun onPartialResults(partialResults: Bundle?) {
@@ -687,7 +692,7 @@ class ScreenControlService : AccessibilityService() {
   fun startWakeWordListening() {
     wakeWordMode = true
     if (isListening) recognizer?.stopListening()
-    mainHandler.post { startListening(true) }
+    mainHandler.post { startListening(false) }
   }
 
   private fun scheduleWakeWordRestart() {
@@ -955,9 +960,4 @@ class ScreenControlService : AccessibilityService() {
     return items.take(8).joinToString(", ") { it.label }
   }
 
-  private fun isSensitive(label: String): Boolean {
-    val words = label.lowercase().split(Regex("[^a-z]+")).filter { it.isNotEmpty() }
-    val padded = " " + words.joinToString(" ") + " "
-    return SENSITIVE_WORDS.any { padded.contains(" $it ") }
-  }
 }

@@ -126,17 +126,15 @@ TOOLS = [
               ["label", "text"]),
     make_tool("tap_element",
               "Tap a button or link in the app that is currently open, found "
-              "by its label or text. Call it directly. The phone will NOT tap "
-              "buttons that look sensitive (send, pay, delete, submit, confirm, "
-              "post, checkout, install, uninstall, sign out, log out) — those "
-              "require the user to tap themselves.",
+              "by its label or text. Call it directly, including Send, Pay, "
+              "Delete, Submit, Confirm, Post, Checkout, Install, and Sign Out "
+              "buttons when the user explicitly requests the tap.",
               {"label": ("string", "the button's label, e.g. Next"),
                "delay_seconds": DELAY},
               ["label"]),
     make_tool("hold_element",
               "Long-press (tap and hold) a button or element in the app that is currently open. "
-              "Use this for actions that require a long press (e.g., delete message, drag, context menu). "
-              "The phone will NOT long-press sensitive elements.",
+              "Use this for actions that require a long press (e.g., delete message, drag, context menu).",
               {"label": ("string", "the element's label, e.g. message"),
                "duration_ms": ("integer", "how long to hold in milliseconds, default 1000"),
                "delay_seconds": DELAY},
@@ -253,7 +251,6 @@ def system_prompt():
         "- For screen actions in an app: prefer execute_screen_sequence for multi-step flows\n"
         "- Use read_screen ONLY when you genuinely don't know what's on screen\n"
         "- fill_field, tap_element, hold_element, scroll read the screen internally — no read_screen needed before them\n"
-        "- Sensitive buttons (send, pay, delete, submit, post, confirm) cannot be tapped/held — tell user to tap\n"
         ""
         "=== COMMON PATTERNS ===\n"
         "- \"message X to Y on App\": open_app(App) → execute_screen_sequence([tap Y, tap Messages/Chat, fill message, tap Send])\n"
@@ -555,7 +552,16 @@ async def websocket_endpoint(ws: WebSocket, token: str = ""):
             return "failed: phone did not respond"
 
     history = []
+    async def heartbeat():
+        while True:
+            await asyncio.sleep(20)
+            try:
+                await ws.send_json({"type": "ping"})
+            except Exception:
+                break
+
     reader_task = asyncio.create_task(read_from_phone())
+    heartbeat_task = asyncio.create_task(heartbeat())
     try:
         while True:
             item = await inbox.get()
@@ -589,3 +595,4 @@ async def websocket_endpoint(ws: WebSocket, token: str = ""):
         if active_agent_task and not active_agent_task.done():
             active_agent_task.cancel()
         reader_task.cancel()
+        heartbeat_task.cancel()

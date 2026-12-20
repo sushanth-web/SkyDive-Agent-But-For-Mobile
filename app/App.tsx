@@ -106,6 +106,7 @@ export default function App() {
   const sendTextRef = useRef<(text: string) => void>(() => {});
   const abortControllerRef = useRef<AbortController | null>(null); // for cancelling in-flight requests
   const activeRequestIdRef = useRef<string | null>(null);
+  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const addMessage = useCallback((who: ChatMessage["who"], text: string) => {
     const id = nextId.current++;
@@ -143,6 +144,10 @@ export default function App() {
   // ---------- Connection to the server ----------
 
   const connect = useCallback(() => {
+    if (reconnectTimerRef.current) {
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
     const ws = new WebSocket(SERVER_URL);
     socket.current = ws;
 
@@ -151,11 +156,16 @@ export default function App() {
     ws.onclose = (e) => {
       setConnected(false);
       setWaiting(0);
-      addMessage("tool", "disconnected (code " + e.code + ")");
+      addMessage("tool", "disconnected - reconnecting...");
+      reconnectTimerRef.current = setTimeout(() => connect(), 2000);
     };
 
     ws.onmessage = async (event) => {
       const message = JSON.parse(event.data);
+      if (message.type === "ping") {
+        ws.send(JSON.stringify({ type: "pong" }));
+        return;
+      }
       const requestId = message.request_id;
       if (requestId && activeRequestIdRef.current !== requestId) return;
 
@@ -211,7 +221,10 @@ export default function App() {
   // Connect once, when the app starts.
   useEffect(() => {
     connect();
-    return () => socket.current?.close();
+    return () => {
+      if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+      socket.current?.close();
+    };
   }, [connect]);
 
   // ---------- Flashlight (uses a tiny hidden camera view, see below) ----------
@@ -322,7 +335,7 @@ export default function App() {
     const result = ScreenControl.startFloatingMic();
     if (result === "ok") {
       setBubbleOn(true);
-      addMessage("tool", "floating mic is on: open any app, tap the blue mic and speak");
+      addMessage("tool", "floating mic is on: tap it once and speak, or tap twice to turn it off");
     } else {
       addMessage("tool", result);
     }
