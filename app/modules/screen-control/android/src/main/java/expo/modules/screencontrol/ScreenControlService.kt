@@ -237,15 +237,15 @@ class ScreenControlService : AccessibilityService() {
     val root = activeRoot() ?: return cannotRead()
     ownAppMessage(root)?.let { return it }
 
-    val scrollableNode = findScrollableNode(root, direction)
-    if (scrollableNode == null) {
+    val scrollableNodes = findScrollableNodes(root, direction)
+    if (scrollableNodes.isEmpty()) {
       return "failed: no scrollable content found on screen"
     }
-    return performScroll(scrollableNode, direction, amount)
+    return performScroll(scrollableNodes, direction, amount)
   }
 
-  private fun findScrollableNode(node: AccessibilityNodeInfo?, direction: String): AccessibilityNodeInfo? {
-    if (node == null) return null
+  private fun findScrollableNodes(node: AccessibilityNodeInfo?, direction: String): List<AccessibilityNodeInfo> {
+    if (node == null) return emptyList()
     val candidates = mutableListOf<AccessibilityNodeInfo>()
 
     fun walk(current: AccessibilityNodeInfo?) {
@@ -254,10 +254,19 @@ class ScreenControlService : AccessibilityService() {
       for (i in 0 until current.childCount) walk(current.getChild(i))
     }
     walk(node)
-    if (candidates.isEmpty()) return null
+    if (candidates.isEmpty()) return emptyList()
 
     val isHorizontalCommand = direction.lowercase() in setOf("left", "right")
-    return candidates.sortedWith(
+    val oriented = candidates.filter { candidate ->
+      val bounds = android.graphics.Rect()
+      candidate.getBoundsInScreen(bounds)
+      val width = bounds.width()
+      val height = bounds.height()
+      if (isHorizontalCommand) width > height
+      else height >= width
+    }.ifEmpty { candidates }
+
+    return oriented.sortedWith(
       compareByDescending<AccessibilityNodeInfo> { candidate ->
         val bounds = android.graphics.Rect()
         candidate.getBoundsInScreen(bounds)
@@ -269,10 +278,10 @@ class ScreenControlService : AccessibilityService() {
           if (height >= width) height * 2 else height
         }
       }
-    ).firstOrNull()
+    )
   }
 
-  private fun performScroll(node: AccessibilityNodeInfo, direction: String, amount: String): String {
+  private fun performScroll(nodes: List<AccessibilityNodeInfo>, direction: String, amount: String): String {
     val action = when (direction.lowercase()) {
       "down" -> AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
       "up" -> AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
@@ -287,9 +296,12 @@ class ScreenControlService : AccessibilityService() {
       else -> 2
     }
     var worked = false
-    repeat(repeatCount) {
-      if (node.performAction(action)) worked = true
-      else return@repeat
+    for (node in nodes) {
+      repeat(repeatCount) {
+        if (node.performAction(action)) worked = true
+        else return@repeat
+      }
+      if (worked) break
     }
     return if (worked) "scrolled $direction ($amount)"
     else "failed: could not scroll $direction"
@@ -425,8 +437,11 @@ class ScreenControlService : AccessibilityService() {
       label.setTextColor(Color.WHITE)
       label.textSize = 14f
       label.maxLines = 3
+      label.width = dp(240)
       label.maxWidth = dp(240)
       label.setPadding(dp(12), dp(8), dp(12), dp(8))
+      label.gravity = Gravity.CENTER
+      label.textAlignment = View.TEXT_ALIGNMENT_CENTER
       label.visibility = View.GONE
       val labelBackground = GradientDrawable()
       labelBackground.cornerRadius = dp(14).toFloat()
@@ -436,7 +451,7 @@ class ScreenControlService : AccessibilityService() {
         LinearLayout.LayoutParams.WRAP_CONTENT,
         LinearLayout.LayoutParams.WRAP_CONTENT
       )
-      labelParams.topMargin = dp(8)
+      labelParams.topMargin = dp(4)
       label.layoutParams = labelParams
 
       val container = LinearLayout(this)
@@ -560,13 +575,9 @@ class ScreenControlService : AccessibilityService() {
         statusLabel?.visibility = View.GONE
       } else {
         // Keep the reply below the bubble and inside the screen.
-        val params = bubbleParams
-        val screenWidth = resources.displayMetrics.widthPixels
-        if (params != null && params.x > screenWidth - dp(200)) {
-          params.x = screenWidth - dp(200)
-          bubbleContainer?.let { windowManager?.updateViewLayout(it, params) }
-        }
-        statusLabel?.maxWidth = (screenWidth - dp(32)).coerceAtMost(dp(240))
+        val labelParams = LinearLayout.LayoutParams(dp(240), LinearLayout.LayoutParams.WRAP_CONTENT)
+        labelParams.topMargin = dp(4)
+        statusLabel?.layoutParams = labelParams
         statusLabel?.text = text.take(100)
         statusLabel?.visibility = View.VISIBLE
       }
