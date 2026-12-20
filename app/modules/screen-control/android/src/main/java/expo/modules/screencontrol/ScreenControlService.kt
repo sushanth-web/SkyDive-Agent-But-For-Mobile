@@ -4,9 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
-import android.graphics.ImageDecoder
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.AnimatedImageDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -72,13 +70,13 @@ class ScreenControlService : AccessibilityService() {
   private var bubbleParams: WindowManager.LayoutParams? = null
   private var recognizer: SpeechRecognizer? = null
   private var isListening = false
-  private var wakeWordMode = false
   private var lastMicTapAt = 0L
 
   // A few seconds after a result, the bubble goes back to normal.
   private val resetBubble = Runnable {
     statusLabel?.visibility = View.GONE
     paint(COLOR_IDLE)
+    setBubbleIcon(false)
   }
 
   override fun onServiceConnected() {
@@ -406,9 +404,9 @@ class ScreenControlService : AccessibilityService() {
 
       // The round mic button
       val button = ImageView(this)
-      loadAnimatedLogo(button)
+      setIdleIcon(button)
       button.scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
-      button.setPadding(dp(3), dp(3), dp(3), dp(3))
+      button.setPadding(dp(0), dp(0), dp(0), dp(0))
       button.layoutParams = LinearLayout.LayoutParams(dp(56), dp(56))
 
       // The small text next to it (what you said, progress, results)
@@ -453,6 +451,7 @@ class ScreenControlService : AccessibilityService() {
       statusLabel = label
       bubbleContainer = container
       paint(COLOR_IDLE)
+      setBubbleIcon(false)
 
       // Drag to move, tap to talk.
       var startX = 0
@@ -490,13 +489,11 @@ class ScreenControlService : AccessibilityService() {
       }
 
       wm.addView(container, params)
-      startWakeWordListening()
     }
   }
 
   fun hideBubble() {
     mainHandler.post {
-      wakeWordMode = false
       stopRecognizer()
       mainHandler.removeCallbacks(resetBubble)
       try {
@@ -526,11 +523,26 @@ class ScreenControlService : AccessibilityService() {
       mainHandler.removeCallbacks(resetBubble)
 
       when (state) {
-        "listening" -> paint(COLOR_LISTENING)
-        "thinking", "working" -> paint(COLOR_WORKING)
-        "done" -> paint(COLOR_DONE)
-        "error" -> paint(COLOR_ERROR)
-        else -> paint(COLOR_IDLE)
+        "listening" -> {
+          paint(COLOR_LISTENING)
+          setBubbleIcon(true)
+        }
+        "thinking", "working" -> {
+          paint(COLOR_WORKING)
+          setBubbleIcon(true)
+        }
+        "done" -> {
+          paint(COLOR_DONE)
+          setBubbleIcon(false)
+        }
+        "error" -> {
+          paint(COLOR_ERROR)
+          setBubbleIcon(false)
+        }
+        else -> {
+          paint(COLOR_IDLE)
+          setBubbleIcon(false)
+        }
       }
 
       if (text.isBlank()) {
@@ -562,23 +574,15 @@ class ScreenControlService : AccessibilityService() {
     bubbleButton?.background = circle
   }
 
-  private fun loadAnimatedLogo(button: ImageView) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-      try {
-        val source = ImageDecoder.createSource(resources, R.raw.assistant_mic_loop)
-        val drawable = ImageDecoder.decodeDrawable(source) { decoder, _, _ ->
-          decoder.setTargetSampleSize(1)
-        }
-        if (drawable is AnimatedImageDrawable) {
-          drawable.repeatCount = AnimatedImageDrawable.REPEAT_INFINITE
-          drawable.start()
-        }
-        button.setImageDrawable(drawable)
-        button.scaleType = ImageView.ScaleType.CENTER_CROP
-        return
-      } catch (_: Exception) {}
-    }
-    button.setImageResource(R.drawable.ic_modern_mic)
+  private fun setIdleIcon(button: ImageView) {
+    button.setImageResource(R.drawable.icon_idle_1024)
+  }
+
+  private fun setBubbleIcon(listening: Boolean) {
+    bubbleButton?.setImageResource(
+      if (listening) R.drawable.icon_listening_1024
+      else R.drawable.icon_idle_1024
+    )
   }
 
   private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -591,14 +595,14 @@ class ScreenControlService : AccessibilityService() {
       return
     }
     lastMicTapAt = now
-    if (isListening) recognizer?.stopListening() else startListening(false)
+    if (isListening) recognizer?.stopListening() else startListening()
   }
 
   // =====================================================
   // Part 3: listening to your voice
   // =====================================================
 
-  private fun startListening(wakeMode: Boolean) {
+  private fun startListening() {
     if (!SpeechRecognizer.isRecognitionAvailable(this)) {
       setStatus("error", "Speech recognition is not available on this phone")
       return
@@ -615,55 +619,23 @@ class ScreenControlService : AccessibilityService() {
 
       override fun onPartialResults(partialResults: Bundle?) {
         val text = firstResult(partialResults)
-        if (text.isNotBlank()) {
-          if (wakeMode) {
-            val activated = wakeWordRequest(text)
-            if (activated != null) {
-              stopRecognizer()
-              if (activated.isBlank()) startListening(false)
-              else {
-                setStatus("thinking", activated)
-                commandListener?.invoke(activated)
-                scheduleWakeWordRestart()
-              }
-            }
-          } else {
-            setStatus("listening", text)
-          }
-        }
+        if (text.isNotBlank()) setStatus("listening", text)
       }
 
       override fun onResults(results: Bundle?) {
         val text = firstResult(results)
         stopRecognizer()
-        if (wakeMode) {
-          val activated = wakeWordRequest(text)
-          if (activated != null) {
-            if (activated.isBlank()) startListening(false)
-            else {
-              setStatus("thinking", activated)
-              commandListener?.invoke(activated)
-              scheduleWakeWordRestart()
-            }
-          } else if (wakeWordMode) {
-            mainHandler.postDelayed({ if (wakeWordMode) startListening(true) }, 700)
-          }
-        } else if (text.isBlank()) {
+        if (text.isBlank()) {
           setStatus("error", "Didn't catch that")
         } else {
           setStatus("thinking", text)
           commandListener?.invoke(text)
-          scheduleWakeWordRestart()
         }
       }
 
       override fun onError(error: Int) {
         stopRecognizer()
-        if (wakeMode && wakeWordMode) {
-          mainHandler.postDelayed({ if (wakeWordMode) startListening(true) }, 900)
-        } else {
-          setStatus("error", errorText(error))
-        }
+        setStatus("error", errorText(error))
       }
 
       override fun onBeginningOfSpeech() {}
@@ -687,30 +659,6 @@ class ScreenControlService : AccessibilityService() {
     isListening = false
     recognizer?.destroy()
     recognizer = null
-  }
-
-  fun startWakeWordListening() {
-    wakeWordMode = true
-    if (isListening) recognizer?.stopListening()
-    mainHandler.post { startListening(false) }
-  }
-
-  private fun scheduleWakeWordRestart() {
-    if (!wakeWordMode) return
-    mainHandler.postDelayed({
-      if (wakeWordMode) startListening(true)
-    }, 3000)
-  }
-
-  private fun wakeWordRequest(text: String): String? {
-    val normalized = text.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
-    val words = normalized.split(Regex("\\s+"))
-    val index = words.indexOfFirst {
-      it in setOf("assistant", "assitant", "asistant", "assistand")
-    }
-    if (index < 0) return null
-    val request = words.drop(index + 1).joinToString(" ").trim()
-    return request
   }
 
   private fun firstResult(bundle: Bundle?): String {
