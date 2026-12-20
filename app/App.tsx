@@ -24,7 +24,7 @@ import * as ScreenControl from "./modules/screen-control";
 // replace YOUR_LAPTOP_IP with the IPv4 address from `ipconfig`,
 // and YOUR_APP_TOKEN with the APP_TOKEN from backend\.env
 // In the cloud it would look like: wss://YOUR-APP.onrender.com/ws?token=YOUR_APP_TOKEN
-const SERVER_URL = "ws://192.168.0.129:8765/ws?token=change-me";
+const SERVER_URL = "ws://13.201.84.133:80/ws?token=change-me";
 
 // Language for the in-app mic. If it gives a language error, try "en-US".
 // (The floating mic's language is set at the top of ScreenControlService.kt.)
