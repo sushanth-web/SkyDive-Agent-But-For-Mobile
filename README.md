@@ -151,13 +151,39 @@ npm install
 
 ## 4. Build or Run the Android App
 
+### Download a Cloud-Build APK
+
+For the fastest setup, download the latest Android preview APK:
+
+- [Download SkyDive Voice Assistant APK](https://expo.dev/artifacts/eas/xnevcN1XBv0GkdChS-2hrNIcVftNUBML0Afvy82T31w.apk)
+
+Install the APK on an Android phone. This app profile is standalone and opens without Metro or a QR code.
+
+The app communicates with the AWS backend:
+
+```text
+ws://13.201.84.133/ws
+```
+
+Do not use the preview APK for source-code changes that require native rebuilds. Use an APK rebuild or EAS Update for later updates.
+
 ### Start Metro with a Development Client
 
 ```powershell
-npm run start
+npx expo start --dev-client
 ```
 
-Use this command after installing an Expo development APK.
+Use this command only for local development after installing an EAS development APK.
+
+Metro then displays a QR code:
+
+1. Start Metro on the laptop.
+2. Keep the laptop and phone on the same Wi-Fi network.
+3. Open the development APK.
+4. Scan the QR code displayed in the terminal.
+5. The app bundle will load from the laptop.
+
+If you do not want to scan a QR code, install the standalone preview APK instead and stop the Metro server with `Ctrl+C`.
 
 ### Build a Local Development APK
 
