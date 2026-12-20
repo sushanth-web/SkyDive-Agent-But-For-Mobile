@@ -237,28 +237,39 @@ class ScreenControlService : AccessibilityService() {
     val root = activeRoot() ?: return cannotRead()
     ownAppMessage(root)?.let { return it }
 
-    val scrollables = collectItems(root).filter { it.node.isScrollable }
-    if (scrollables.isEmpty()) {
-      // Try to find any scrollable ancestor
-      val scrollableNode = findScrollableNode(root)
-      if (scrollableNode == null) {
-        return "failed: no scrollable content found on screen"
-      }
-      return performScroll(scrollableNode, direction, amount)
+    val scrollableNode = findScrollableNode(root, direction)
+    if (scrollableNode == null) {
+      return "failed: no scrollable content found on screen"
     }
-
-    // Use the first scrollable element
-    return performScroll(scrollables[0].node, direction, amount)
+    return performScroll(scrollableNode, direction, amount)
   }
 
-  private fun findScrollableNode(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+  private fun findScrollableNode(node: AccessibilityNodeInfo?, direction: String): AccessibilityNodeInfo? {
     if (node == null) return null
-    if (node.isScrollable) return node
-    for (i in 0 until node.childCount) {
-      val found = findScrollableNode(node.getChild(i))
-      if (found != null) return found
+    val candidates = mutableListOf<AccessibilityNodeInfo>()
+
+    fun walk(current: AccessibilityNodeInfo?) {
+      if (current == null) return
+      if (current.isScrollable) candidates.add(current)
+      for (i in 0 until current.childCount) walk(current.getChild(i))
     }
-    return null
+    walk(node)
+    if (candidates.isEmpty()) return null
+
+    val isHorizontalCommand = direction.lowercase() in setOf("left", "right")
+    return candidates.sortedWith(
+      compareByDescending<AccessibilityNodeInfo> { candidate ->
+        val bounds = android.graphics.Rect()
+        candidate.getBoundsInScreen(bounds)
+        val width = bounds.width()
+        val height = bounds.height()
+        if (isHorizontalCommand) {
+          if (width > height) width * 2 else width
+        } else {
+          if (height >= width) height * 2 else height
+        }
+      }
+    ).firstOrNull()
   }
 
   private fun performScroll(node: AccessibilityNodeInfo, direction: String, amount: String): String {
@@ -407,7 +418,7 @@ class ScreenControlService : AccessibilityService() {
       setIdleIcon(button)
       button.scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
       button.setPadding(dp(0), dp(0), dp(0), dp(0))
-      button.layoutParams = LinearLayout.LayoutParams(dp(56), dp(56))
+      button.layoutParams = LinearLayout.LayoutParams(dp(72), dp(72))
 
       // The small text next to it (what you said, progress, results)
       val label = TextView(this)
@@ -425,12 +436,12 @@ class ScreenControlService : AccessibilityService() {
         LinearLayout.LayoutParams.WRAP_CONTENT,
         LinearLayout.LayoutParams.WRAP_CONTENT
       )
-      labelParams.leftMargin = dp(8)
+      labelParams.topMargin = dp(8)
       label.layoutParams = labelParams
 
       val container = LinearLayout(this)
-      container.orientation = LinearLayout.HORIZONTAL
-      container.gravity = Gravity.CENTER_VERTICAL
+      container.orientation = LinearLayout.VERTICAL
+      container.gravity = Gravity.CENTER_HORIZONTAL
       container.addView(button)
       container.addView(label)
 
@@ -548,14 +559,14 @@ class ScreenControlService : AccessibilityService() {
       if (text.isBlank()) {
         statusLabel?.visibility = View.GONE
       } else {
-        // Keep the text inside the screen: nudge the bubble left if it's too near the edge.
+        // Keep the reply below the bubble and inside the screen.
         val params = bubbleParams
         val screenWidth = resources.displayMetrics.widthPixels
         if (params != null && params.x > screenWidth - dp(200)) {
           params.x = screenWidth - dp(200)
           bubbleContainer?.let { windowManager?.updateViewLayout(it, params) }
         }
-        statusLabel?.maxWidth = (screenWidth - (params?.x ?: 0) - dp(80)).coerceAtMost(dp(240))
+        statusLabel?.maxWidth = (screenWidth - dp(32)).coerceAtMost(dp(240))
         statusLabel?.text = text.take(100)
         statusLabel?.visibility = View.VISIBLE
       }
@@ -568,10 +579,7 @@ class ScreenControlService : AccessibilityService() {
   }
 
   private fun paint(color: String) {
-    val circle = GradientDrawable()
-    circle.shape = GradientDrawable.OVAL
-    circle.setColor(Color.parseColor(color))
-    bubbleButton?.background = circle
+    // The supplied idle/listening artwork provides the bubble appearance.
   }
 
   private fun setIdleIcon(button: ImageView) {
