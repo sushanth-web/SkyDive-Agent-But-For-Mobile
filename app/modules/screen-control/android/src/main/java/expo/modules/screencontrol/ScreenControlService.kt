@@ -437,7 +437,6 @@ class ScreenControlService : AccessibilityService() {
       label.setTextColor(Color.WHITE)
       label.textSize = 14f
       label.maxLines = 3
-      label.width = dp(240)
       label.maxWidth = dp(240)
       label.setPadding(dp(12), dp(8), dp(12), dp(8))
       label.gravity = Gravity.CENTER
@@ -451,7 +450,7 @@ class ScreenControlService : AccessibilityService() {
         LinearLayout.LayoutParams.WRAP_CONTENT,
         LinearLayout.LayoutParams.WRAP_CONTENT
       )
-      labelParams.topMargin = dp(4)
+      labelParams.topMargin = dp(2)
       label.layoutParams = labelParams
 
       val container = LinearLayout(this)
@@ -575,9 +574,11 @@ class ScreenControlService : AccessibilityService() {
         statusLabel?.visibility = View.GONE
       } else {
         // Keep the reply below the bubble and inside the screen.
-        val labelParams = LinearLayout.LayoutParams(dp(240), LinearLayout.LayoutParams.WRAP_CONTENT)
-        labelParams.topMargin = dp(4)
-        statusLabel?.layoutParams = labelParams
+        statusLabel?.layoutParams = LinearLayout.LayoutParams(
+          LinearLayout.LayoutParams.WRAP_CONTENT,
+          LinearLayout.LayoutParams.WRAP_CONTENT
+        )
+        statusLabel?.maxWidth = dp(240)
         statusLabel?.text = text.take(100)
         statusLabel?.visibility = View.VISIBLE
       }
