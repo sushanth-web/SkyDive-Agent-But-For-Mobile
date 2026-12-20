@@ -71,6 +71,7 @@ class ScreenControlService : AccessibilityService() {
   private var recognizer: SpeechRecognizer? = null
   private var isListening = false
   private var lastMicTapAt = 0L
+  private var autoListening = false
 
   // A few seconds after a result, the bubble goes back to normal.
   private val resetBubble = Runnable {
@@ -514,11 +515,14 @@ class ScreenControlService : AccessibilityService() {
       }
 
       wm.addView(container, params)
+      autoListening = true
+      mainHandler.postDelayed({ startListening() }, 300)
     }
   }
 
   fun hideBubble() {
     mainHandler.post {
+      autoListening = false
       stopRecognizer()
       mainHandler.removeCallbacks(resetBubble)
       try {
@@ -615,7 +619,10 @@ class ScreenControlService : AccessibilityService() {
       return
     }
     lastMicTapAt = now
-    if (isListening) recognizer?.stopListening() else startListening()
+    stopRecognizer()
+    commandListener?.invoke("__cancel_current_request__")
+    setStatus("listening", "Listening...")
+    mainHandler.postDelayed({ if (autoListening) startListening() }, 300)
   }
 
   // =====================================================
@@ -647,15 +654,18 @@ class ScreenControlService : AccessibilityService() {
         stopRecognizer()
         if (text.isBlank()) {
           setStatus("error", "Didn't catch that")
+          restartListeningAfterCommand()
         } else {
           setStatus("thinking", text)
           commandListener?.invoke(text)
+          restartListeningAfterCommand()
         }
       }
 
       override fun onError(error: Int) {
         stopRecognizer()
         setStatus("error", errorText(error))
+        restartListeningAfterCommand()
       }
 
       override fun onBeginningOfSpeech() {}
@@ -679,6 +689,13 @@ class ScreenControlService : AccessibilityService() {
     isListening = false
     recognizer?.destroy()
     recognizer = null
+  }
+
+  private fun restartListeningAfterCommand() {
+    if (!autoListening) return
+    mainHandler.postDelayed({
+      if (autoListening) startListening()
+    }, 1200)
   }
 
   private fun firstResult(bundle: Bundle?): String {

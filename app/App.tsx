@@ -298,8 +298,14 @@ export default function App() {
 
   // Words spoken into the floating mic arrive here.
   useEffect(() => {
-    return ScreenControl.onVoiceCommand((text) => sendTextRef.current(text));
-  }, []);
+    return ScreenControl.onVoiceCommand((text) => {
+      if (text === "__cancel_current_request__") {
+        cancelCurrentRequest();
+        return;
+      }
+      sendTextRef.current(text);
+    });
+  }, [cancelCurrentRequest]);
 
   // Is the bubble already on from earlier?
   useEffect(() => {
